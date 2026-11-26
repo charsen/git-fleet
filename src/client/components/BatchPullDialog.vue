@@ -116,6 +116,7 @@ function blockedSummary(row: BatchPullBranchesPlan['repositories'][number]): str
         <p id="batch-pull-summary" class="confirmation-summary">
           按所选档位逐仓拉取。当前分支走标准 Pull（默认 Merge；可勾选 Rebase 或只允许快进）；
           其他分支只把本地分支快进到远端，<b>不切分支、不动工作区</b>，本地有远端没有的提交时会直接跳过。
+          预检使用本机最近一次 Fetch 的远端状态；远端刚更新时请先点「刷新远端」。
         </p>
         <div class="batch-push-modes" role="group" aria-label="拉取哪些分支">
           <button
