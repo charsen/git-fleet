@@ -631,6 +631,8 @@ export const batchMergeBranchesPlanRequestSchema = z.object({
 /** 多分支 Pull 的预检请求：范围与档位跟真正执行时保持一致。 */
 export const batchPullBranchesPlanRequestSchema = z.object({
   repositoryIds: z.array(z.string().min(3).max(120)).min(1).max(100).optional(),
+  /** 显式刷新远端跟踪 ref 后再预检；默认只读本地快照，避免几十仓无谓 Fetch。 */
+  refresh: z.boolean().optional(),
   modes: z
     .array(z.enum(['current', 'default', 'dev']))
     .min(1)

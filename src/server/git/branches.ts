@@ -106,6 +106,11 @@ export interface ListBranchesOptions {
    * 传 `false` 就能省掉整批。
    */
   divergence?: boolean;
+  /**
+   * 是否为关联 Worktree 读取 worktree 级 status。批量预检只关心分支落后数，
+   * 不需要为每个 Worktree 再起一个 git status；默认 true，UI 分支面板需要。
+   */
+  worktreeStatus?: boolean;
 }
 
 export async function listBranches(cwd: string, options: ListBranchesOptions = {}): Promise<BranchesSnapshot> {
@@ -125,10 +130,13 @@ export async function listBranches(cwd: string, options: ListBranchesOptions = {
   const head = headResult.exitCode === 0 ? headResult.stdout.toString('utf8').trim() : '';
   const branchRefs = parseBranchRefs(branchResult.stdout);
   const parsedWorktrees = parseWorktreePorcelain(worktreeResult.stdout, canonicalPath);
-  const worktrees = await mapWithConcurrency(parsedWorktrees, 3, async (tree) => ({
-    ...tree,
-    dirty: tree.current || tree.prunable ? null : await worktreeDirty(tree.path),
-  }));
+  // 批量 Pull 预检只要分支落后数；为 Worktree 逐个跑 git status 会拖慢几十仓的弹窗。
+  const worktrees = options.worktreeStatus === false
+    ? parsedWorktrees
+    : await mapWithConcurrency(parsedWorktrees, 3, async (tree) => ({
+        ...tree,
+        dirty: tree.current || tree.prunable ? null : await worktreeDirty(tree.path),
+      }));
   const divergence = options.divergence === false
     ? null
     : await mapWithConcurrency(branchRefs, 4, (branch) => branchDivergence(cwd, branch));

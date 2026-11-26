@@ -1012,15 +1012,23 @@ export async function buildApp() {
     };
   });
   app.post('/api/batches/pull-branches/plan', async (request) => {
-    const { repositoryIds, modes } = batchPullBranchesPlanRequestSchema.parse(request.body ?? {});
+    const { repositoryIds, modes, refresh } = batchPullBranchesPlanRequestSchema.parse(request.body ?? {});
     const config = await loadRepositories();
     const repositories = batchScopeRepositories(config, repositoryIds);
-    // 纯本地读（本地分支 + 已有的远端跟踪 ref）。预检不单独打网络：为了几十行预览
-    // 让每个仓库各 fetch 一次，弹窗要空转十几秒，而执行时反正会重新 fetch。
+    // 默认纯本地读（本地分支 + 已有的远端跟踪 ref），不为了几十行预览让每个仓库各 fetch。
+    // 用户显式点「刷新远端」时才先 Fetch；Fetch 失败不回滚预览，继续用旧 ref 给出可读的阻塞/最新状态。
     const planned = await mapWithConcurrency(
       repositories,
       Math.max(1, config.settings.localScanConcurrency),
-      (repository) => pullBranchesPlan(config, repository, [...modes]),
+      async (repository) => {
+        if (refresh) {
+          const status = await scanRepository(config, repository);
+          if (status.available && !status.inProgressOperation) {
+            await fetchRepository(config, repository, status.absolutePath).catch(() => undefined);
+          }
+        }
+        return pullBranchesPlan(config, repository, [...modes]);
+      },
     );
     const ordered = pushableFirst(planned, (item) => item.blocker === null && item.pending > 0);
     return {

@@ -200,7 +200,7 @@ export async function pullBranchesPlan(
   const remotes = await readRemoteNames(cwd);
   if (!remotes.includes(remote)) return empty(`仓库没有配置 ${remote} 远端`);
 
-  const snapshot = await listBranches(cwd, { divergence: false });
+  const snapshot = await listBranches(cwd, { divergence: false, worktreeStatus: false });
   const defaultName = await defaultBranchName(cwd, remote, snapshot.branches);
   const { names, skipped } = pickBranchNames(snapshot.branches, snapshot.currentBranch, modes, defaultName, remote);
   if (names.length === 0) {

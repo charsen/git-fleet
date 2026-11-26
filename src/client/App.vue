@@ -802,6 +802,7 @@ const batchPull = ref<{
   modes: BatchPullBranchMode[];
   plan: BatchPullBranchesPlan | null;
   loading: boolean;
+  refreshing: boolean;
   error: string;
 } | null>(null);
 const batchPullBusy = ref(false);
@@ -4464,6 +4465,7 @@ async function openRepositoryPullBranches(): Promise<void> {
     modes: ['current', 'default', 'dev'] as BatchPullBranchMode[],
     plan: null as BatchPullBranchesPlan | null,
     loading: true,
+    refreshing: false,
     error: '',
   };
   // 同批量入口：必须拿 ref 读回来的响应式代理，直接改原始对象界面不会动。
@@ -4616,6 +4618,7 @@ async function openBatchPull(): Promise<void> {
     modes: ['current', 'default', 'dev'] as BatchPullBranchMode[],
     plan: null as BatchPullBranchesPlan | null,
     loading: true,
+    refreshing: false,
     error: '',
   };
   // 必须拿 ref 读回来的响应式代理：直接改刚才那个原始对象不会触发渲染，
@@ -4624,11 +4627,12 @@ async function openBatchPull(): Promise<void> {
   if (active) await loadBatchPullPlan(active);
 }
 
-async function loadBatchPullPlan(dialog: NonNullable<typeof batchPull.value>): Promise<void> {
+async function loadBatchPullPlan(dialog: NonNullable<typeof batchPull.value>, refresh = false): Promise<void> {
   dialog.loading = true;
+  dialog.refreshing = refresh;
   dialog.error = '';
   try {
-    const { plan } = await api.batchPullBranchesPlan(dialog.repositoryIds, dialog.modes);
+    const { plan } = await api.batchPullBranchesPlan(dialog.repositoryIds, dialog.modes, refresh);
     if (batchPull.value === dialog) dialog.plan = plan;
   } catch (error) {
     if (batchPull.value === dialog) {
@@ -4636,14 +4640,23 @@ async function loadBatchPullPlan(dialog: NonNullable<typeof batchPull.value>): P
       dialog.error = error instanceof Error ? error.message : '无法读取分支列表';
     }
   } finally {
-    if (batchPull.value === dialog) dialog.loading = false;
+    if (batchPull.value === dialog) {
+      dialog.loading = false;
+      dialog.refreshing = false;
+    }
   }
+}
+
+async function refreshBatchPullPlan(): Promise<void> {
+  const dialog = batchPull.value;
+  if (!dialog || dialog.loading || dialog.refreshing || batchPullBusy.value) return;
+  await loadBatchPullPlan(dialog, true);
 }
 
 /** 档位变化就重读一次快照：档位决定挑哪些分支，旧清单不能复用。 */
 async function changeBatchPullModes(modes: BatchPullBranchMode[]): Promise<void> {
   const dialog = batchPull.value;
-  if (!dialog || batchPullBusy.value) return;
+  if (!dialog || batchPullBusy.value || dialog.refreshing) return;
   dialog.modes = modes;
   await loadBatchPullPlan(dialog);
 }
@@ -4659,6 +4672,15 @@ async function executeBatchPull(repositoryIds: string[], ffOnly = false, rebase 
   // 只把用户勾选、且真的有可拉分支的仓库送上去；每条分支只带名字、不带 head——
   // 拉取的对象是远端，执行时会重新 Fetch，钉死 hash 只会让「远端刚好动了一下」变成失败。
   const chosen = new Set(repositoryIds);
+  // 预检里被跳过/阻塞的分支不会进入执行清单；把原因一起带到批次启动后的提示里，
+  // 否则用户只会看到「dev 已更新」，误以为 master 被漏掉了。
+  const skippedNotes = (dialog.plan?.repositories ?? [])
+    .filter((row) => chosen.has(row.repositoryId))
+    .flatMap((row) => [
+      ...(row.blocker ? [`${row.repositoryName}：${row.blocker}`] : []),
+      ...row.branches.filter((branch) => branch.blocker).map((branch) => `${branch.name}：${branch.blocker}`),
+      ...row.skipped.map((item) => `${item.name}：${item.reason}`),
+    ]);
   const pullTargets: BatchPullBranchTargets = (dialog.plan?.repositories ?? [])
     .filter((row) => chosen.has(row.repositoryId) && row.blocker === null)
     .map((row) => ({
@@ -4683,6 +4705,13 @@ async function executeBatchPull(repositoryIds: string[], ffOnly = false, rebase 
     batchPull.value = null;
     activeBatchId.value = batch.id;
     void operationsQuery.refetch();
+    if (skippedNotes.length > 0) {
+      const shown = skippedNotes.slice(0, 6).join('；');
+      const more = skippedNotes.length > 6 ? `；另有 ${skippedNotes.length - 6} 项` : '';
+      actionWarning.value = `已跳过 ${skippedNotes.length} 条分支/仓库：${shown}${more}`;
+    } else {
+      actionWarning.value = '';
+    }
     if (fromRepoDrawer && singleRepoId) {
       actionMessage.value = '多分支拉取已提交，正在执行…';
       void settleSingleRepositoryBatch(batch.id, singleRepoId, '多分支拉取');
@@ -9306,10 +9335,12 @@ onBeforeUnmount(() => {
       v-if="batchPull"
       :plan="batchPull.plan"
       :loading="batchPull.loading"
+      :refreshing="batchPull.refreshing"
       :busy="batchPullBusy"
       :error="batchPull.error"
       :modes="batchPull.modes"
       @close="closeBatchPull"
+      @refresh="refreshBatchPullPlan"
       @pull="(ids, ffOnly, rebase) => executeBatchPull(ids, ffOnly, rebase)"
       @change-modes="changeBatchPullModes"
     />

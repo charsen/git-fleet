@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { AlertTriangle, ArrowDown, GitBranch, LoaderCircle, X } from 'lucide-vue-next';
+import { AlertTriangle, ArrowDown, GitBranch, LoaderCircle, RefreshCw, X } from 'lucide-vue-next';
 import { vBackdropClose } from '../backdrop-close';
 import type { BatchPullBranchMode, BatchPullBranchesPlan } from '../../shared/contracts';
 
 const props = defineProps<{
   plan: BatchPullBranchesPlan | null;
   loading: boolean;
+  refreshing: boolean;
   busy: boolean;
   error: string;
   modes: BatchPullBranchMode[];
@@ -14,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   pull: [repositoryIds: string[], ffOnly: boolean, rebase: boolean];
+  refresh: [];
   'change-modes': [modes: BatchPullBranchMode[]];
 }>();
 
@@ -75,7 +77,12 @@ function toggleMode(mode: BatchPullBranchMode): void {
 function branchSummary(row: BatchPullBranchesPlan['repositories'][number]): string {
   return row.branches
     .filter((branch) => branch.blocker === null)
-    .map((branch) => (branch.behind > 0 ? `${branch.name} ↓${branch.behind}` : `${branch.name} 已最新`))
+    .map((branch) => {
+      if (branch.behind > 0) return `${branch.name} ↓${branch.behind}`;
+      // behind=0 不等于「本地没有本地提交」：ahead>0 时要明确说仅本地领先。
+      if (branch.ahead > 0) return `${branch.name} ↑${branch.ahead}（仅本地）`;
+      return `${branch.name} 已最新`;
+    })
     .join(' · ');
 }
 
@@ -122,6 +129,13 @@ function blockedSummary(row: BatchPullBranchesPlan['repositories'][number]): str
             :disabled="busy || loading"
             @click="toggleMode(option.value)"
           >{{ option.label }}</button>
+          <button
+            type="button"
+            class="batch-pull-refresh"
+            :disabled="busy || loading || refreshing"
+            title="先 Fetch 所选仓库的远端，再重新计算可拉取分支"
+            @click="emit('refresh')"
+          ><RefreshCw :size="13" :class="{ spinning: refreshing }" />{{ refreshing ? '刷新中…' : '刷新远端' }}</button>
         </div>
         <div v-if="modes.includes('current')" class="batch-pull-integration" role="group" aria-label="当前分支整合方式">
           <label class="batch-pull-ff-only" title="仅对当前分支生效：把本地提交重放到远端最新提交之上">
@@ -134,7 +148,7 @@ function blockedSummary(row: BatchPullBranchesPlan['repositories'][number]): str
           </label>
         </div>
 
-        <p v-if="loading" class="batch-push-state" role="status"><LoaderCircle :size="14" class="spinning" />正在逐仓读取本地分支与远端跟踪状态…</p>
+        <p v-if="loading" class="batch-push-state" role="status"><LoaderCircle :size="14" class="spinning" />{{ refreshing ? '正在刷新远端状态并重新读取分支…' : '正在逐仓读取本地分支与远端跟踪状态…' }}</p>
         <template v-else-if="plan">
           <p v-if="candidates.length === 0" class="batch-push-state" role="status">
             范围内没有可拉取的仓库：需要配好远端，且所选档位下有分支落后于远端。
@@ -187,7 +201,10 @@ function blockedSummary(row: BatchPullBranchesPlan['repositories'][number]): str
 
 <style scoped>
 .batch-push-modal { --operation-dialog-width: 720px; }
-.batch-push-modes { display: flex; gap: 6px; margin: 12px 0 0; }
+.batch-push-modes { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; }
+.batch-pull-refresh { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); font: inherit; font-size: .857143rem; cursor: pointer; }
+.batch-pull-refresh:hover:not(:disabled) { color: var(--color-text); background: var(--color-surface-hover); }
+.batch-pull-refresh:disabled { cursor: default; opacity: .55; }
 .batch-push-mode { padding: 4px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: var(--color-list-muted); color: var(--color-text); font-size: .857143rem; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease; }
 .batch-push-mode:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-brand) 42%, var(--color-border-subtle)); color: var(--color-text); }
 /* 选中态必须一眼能看出来：原来写的是 `--color-accent`，而五套主题里都没有这个变量，
