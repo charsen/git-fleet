@@ -157,7 +157,9 @@ async function evaluateBranch(
   if (isCurrent) {
     // 当前分支要切回「单仓 Pull」那条路：它按 upstream 找远端，且不能在工作区有改动时合并。
     if (!branch.upstream) return { ...base, blocker: `当前分支没有 upstream，先用单仓 Pull 建立跟踪` };
-    if (dirty) return { ...base, blocker: '工作区有未提交改动，先提交或收起后再拉取' };
+    // 只有确实落后时才让脏工作区成为阻塞；已经是最新（behind=0）时无需拉取，
+    // 不能让它显示成「工作区有未提交改动」而掩盖「已是最新」。
+    if (dirty && behind > 0) return { ...base, blocker: '工作区有未提交改动，先提交或收起后再拉取' };
     return base;
   }
   if (branch.worktreePath) return { ...base, blocker: `已在其他 worktree 检出（${branch.worktreePath}）` };

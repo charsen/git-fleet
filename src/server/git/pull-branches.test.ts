@@ -166,6 +166,19 @@ describe('pullBranchesPlan', () => {
     expect(plan.pending).toBe(1);
   });
 
+  it('工作区不干净但当前分支已是最新时不误标为阻塞', async () => {
+    const { worker, config, repository } = await fixture();
+    // 当前 dev 先追上远端，再制造未提交改动；此时它没有可拉内容，不应显示脏工作区阻塞。
+    await git(worker, ['merge', '--ff-only', 'origin/dev']);
+    await appendFile(path.join(worker, 'README.md'), 'dirty-but-current\n');
+
+    const plan = await pullBranchesPlan(config, repository, ['current', 'default']);
+    expect(plan.branches.find((branch) => branch.name === 'dev')).toMatchObject({ behind: 0, blocker: null });
+    // 主分支仍落后，批次只应把 master 算作待拉取。
+    expect(plan.branches.find((branch) => branch.name === 'master')).toMatchObject({ behind: 1, blocker: null });
+    expect(plan.pending).toBe(1);
+  });
+
   it('Detached HEAD 时当前分支档位给出跳过原因，主分支照常', async () => {
     const { worker, config, repository } = await fixture();
     await git(worker, ['checkout', '-q', '--detach']);
