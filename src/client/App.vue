@@ -8718,6 +8718,9 @@ onBeforeUnmount(() => {
                 <div class="operation-main">
                   <div><button class="operation-repository-link" @click="openOperationRepository(item.operation)">{{ item.operation.repositoryName }}</button><span>{{ operationTypeLabel(item.operation.type) }}</span></div>
                   <p>{{ item.operation.message }}</p>
+                  <ul v-if="item.operation.details?.length" class="operation-details">
+                    <li v-for="(detail, detailIndex) in item.operation.details" :key="detailIndex">{{ detail }}</li>
+                  </ul>
                   <p v-if="item.operation.warning" class="operation-warning" role="status"><AlertTriangle :size="12" aria-hidden="true" />{{ item.operation.warning }}</p>
                 </div>
                 <div class="operation-meta">

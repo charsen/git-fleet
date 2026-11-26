@@ -1401,6 +1401,8 @@ export interface OperationRecord {
   finishedAt: string | null;
   durationMs: number | null;
   message: string;
+  /** 多分支/双线批次的逐分支结果；普通单仓操作为空。 */
+  details?: string[] | null;
   /** Optional for compatibility with operation logs written before skip classification existed. */
   skipReason?: OperationSkipReason | null;
   /**

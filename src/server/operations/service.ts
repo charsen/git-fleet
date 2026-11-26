@@ -85,6 +85,8 @@ interface BatchLeaseRecord {
 interface OperationOutput<T> {
   result: T;
   message: string;
+  /** 逐分支/逐目标线的结果，写进操作记录详情。 */
+  details?: string[];
   skipped?: boolean;
   skipReason?: OperationSkipReason;
   /** 成功但需额外提醒的一部分结果（如 Auto Stash 恢复失败），界面据此高亮。 */
@@ -356,6 +358,7 @@ async function executeOperation<T>(
     const output = await handler();
     operation.state = output.skipped ? 'skipped' : 'success';
     operation.message = output.message;
+    operation.details = output.details ?? null;
     operation.skipReason = output.skipped ? output.skipReason ?? 'blocked' : null;
     operation.warning = output.warning ?? null;
     return { operation, result: output.result };

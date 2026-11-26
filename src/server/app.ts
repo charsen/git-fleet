@@ -1145,6 +1145,11 @@ export async function buildApp() {
           return {
             result: output.status,
             message: output.summary,
+            details: [
+              ...output.merges.map((merge) => `${merge.source} → ${merge.target}：${merge.state}${merge.message ? ` · ${merge.message}` : ''}`),
+              ...output.deletedBranches.map((name) => `已删除分支：${name}`),
+              ...output.deleteSkipped.map((item) => `未删除 ${item.name}：${item.reason}`),
+            ],
             skipped: !mergedAny && !cleanedAny,
             skipReason: !mergedAny && !cleanedAny ? 'not-needed' as const : undefined,
           };
@@ -1177,6 +1182,7 @@ export async function buildApp() {
           return {
             result: output.status,
             message: output.summary,
+            details: output.branches.map((branch) => `${branch.name}：${branch.state}${branch.message ? ` · ${branch.message}` : ''}`),
             skipped: updated.length === 0,
             skipReason: updated.length === 0 ? 'not-needed' as const : undefined,
           };
@@ -1211,9 +1217,10 @@ export async function buildApp() {
           }
           const pushedAny = output.branches.some((branch) => branch.state === 'pushed');
           return {
-            // 批次记录只留一句话，逐分支明细在弹窗里给过；状态由扫描结果回填最新值。
+            // 批次记录只留一句话，逐分支明细在操作记录里可展开查看。
             result: output.status,
             message: output.summary,
+            details: output.branches.map((branch) => `${branch.name}：${branch.state}${branch.message ? ` · ${branch.message}` : ''}`),
             skipped: !pushedAny,
             skipReason: pushedAny ? undefined : 'not-needed' as const,
           };
