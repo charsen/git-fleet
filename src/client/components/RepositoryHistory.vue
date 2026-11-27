@@ -272,7 +272,7 @@ onBeforeUnmount(() => { clearTimeout(searchTimer); restoreToken++; stopRestore?.
           <span v-else-if="!state.detail.parents.length" class="workspace-history-note">这是仓库的第一个提交，没有可对比的上一版</span>
         </header>
         <div v-if="state.detail.truncated" class="workspace-history-error" role="status"><AlertTriangle :size="14" />补丁过大，差异已截断（在本地 Git 中查看完整内容）</div>
-        <div class="inspection-commit-actions">
+        <div class="inspection-commit-actions" role="toolbar" aria-label="提交操作">
           <button class="workspace-head-link" @click="emit('browseTree', state.detail.hash)"><FolderTree :size="13" />浏览此版本文件</button>
           <button class="workspace-head-link" title="生成一个新提交，抵消这条提交的改动" @click="emit('revert', state.detail.hash)"><Undo2 :size="13" />回退此提交</button>
           <button class="workspace-head-link" :title="`把这条提交的改动搬到 ${branchLabel || '当前分支'}`" @click="emit('cherryPick', state.detail.hash)"><Copy :size="13" />拣选到当前分支</button>

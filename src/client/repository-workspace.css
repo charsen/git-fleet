@@ -579,7 +579,9 @@ html.workspace-open .app-shell { width: calc(100vw - var(--fleet-page-gutter, 0p
 .inspection-page-actions button { min-height: var(--workspace-compact-height); padding: 0 6px; border: 1px solid transparent; border-radius: var(--workspace-control-radius); background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
 .inspection-page-actions button:hover:not(:disabled) { color: var(--color-text); background: var(--color-surface-raised); }
 .inspection-page-actions button:disabled { opacity: .4; cursor: default; }
-.inspection-commit-actions { padding: 8px 18px; border-bottom: 1px solid var(--color-border-subtle); }
+.inspection-commit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 14px; border-bottom: 1px solid var(--color-border-subtle); }
+.inspection-commit-actions .workspace-head-link { margin: 0; min-height: 28px; padding: 4px 8px; border-radius: 4px; display: inline-flex; align-items: center; gap: 6px; }
+.inspection-commit-actions .workspace-head-link:hover { color: var(--color-text); background: var(--color-surface-hover); }
 .inspection-tree-link { margin-top: 12px; }
 .inspection-tree-link, .inspection-commit-actions .workspace-head-link { display: inline-flex; align-items: center; gap: 6px; }
 .inspection-directory .workspace-head-link { margin: 0; }
