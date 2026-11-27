@@ -929,13 +929,13 @@ const activeNoticeOwner = computed<NoticeOwner>(() => {
 const notices = useNotices(() => activeNoticeOwner.value);
 
 /**
- * 旧写法的入口：`actionMessage.value = x` 仍然可用，owner 自动取用户此刻看着的容器。
- *
- * 成功通道保留是为了让历史赋值点继续表达「操作成功」，但 `notices.notify` 会统一丢弃，
- * 不再渲染消息条；成功结果由按钮、计数和列表状态就地表达。
- * 置空只清本门面负责的那几档——`actionError.value = x` 之后紧跟的
- * `actionMessage.value = ''` 不该把刚写下的错误一起抹掉。
+ * 成功反馈已统一改为按钮/界面状态，不再维护全局 success 消息条。
+ * 原来的成功提示清空操作，统一由 clearActionMessage() 保留清警告语义。
  */
+function clearActionMessage(): void {
+  const notice = notices.noticeFor(activeNoticeOwner.value);
+  if (notice && (notice.severity === 'success' || notice.severity === 'warning')) notices.dismiss(activeNoticeOwner.value);
+}
 function noticeChannel(severity: NoticeSeverity, clears: readonly NoticeSeverity[]) {
   return {
     get value(): string {
@@ -952,7 +952,6 @@ function noticeChannel(severity: NoticeSeverity, clears: readonly NoticeSeverity
     },
   };
 }
-const actionMessage = noticeChannel('success', ['success', 'warning']);
 const actionWarning = noticeChannel('warning', ['warning']);
 const actionError = noticeChannel('error', ['error']);
 
@@ -1698,7 +1697,7 @@ const batchAvailability = computed<Record<BatchOperationType, BatchAvailabilityS
       eligible: pullEligible,
       total,
       detail: pullEligible > 0
-        ? `${pullEligible} 个仓库有可安全拉取的更新。`
+        ? `${pullEligible} 个仓库的当前分支有可安全拉取的更新。`
         : '当前范围没有可安全拉取的仓库；有本地改动、未关联远端或不能直接更新的仓库会被跳过。',
     },
     'pull-branches': {
@@ -1719,7 +1718,7 @@ const batchAvailability = computed<Record<BatchOperationType, BatchAvailabilityS
       eligible: pushEligible,
       total,
       detail: pushEligible > 0
-        ? `${pushEligible} 个仓库有提交可安全推送。`
+        ? `${pushEligible} 个仓库的当前分支有可安全推送的提交。`
         : '当前范围没有可安全推送的仓库；落后远端、未关联远端或没有新提交的仓库会被跳过。',
     },
     'merge-branches': (() => {
@@ -2114,7 +2113,37 @@ const hasOperationFilters = computed(
  * 重试必须沿用它们，否则「推 dev+main」会被降级成「只推当前分支」。
  */
 type BatchStartOptions = NonNullable<Parameters<typeof api.startBatch>[2]>;
-const batchStartOptions = new Map<string, BatchStartOptions>();
+const batchStartOptionsStorageKey = 'moo-fleet.batch-start-options.v1';
+/** 把批次启动参数跨应用重启保留，历史完成批次仍可按原范围重试。 */
+function loadBatchStartOptions(): Array<[string, BatchStartOptions]> {
+  try {
+    const raw = window.localStorage.getItem(batchStartOptionsStorageKey);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((entry): entry is [string, BatchStartOptions] => Array.isArray(entry) && typeof entry[0] === 'string' && entry[1] && typeof entry[1] === 'object').slice(-30)
+      : [];
+  } catch {
+    return [];
+  }
+}
+const batchStartOptions = new Map<string, BatchStartOptions>(loadBatchStartOptions());
+function persistBatchStartOptions(): void {
+  try {
+    window.localStorage.setItem(batchStartOptionsStorageKey, JSON.stringify([...batchStartOptions].slice(-30)));
+  } catch {
+    // localStorage 不可用时只丢跨重启能力，不影响当前会话重试。
+  }
+}
+function rememberBatchStartOptions(batchId: string, options: BatchStartOptions): void {
+  batchStartOptions.set(batchId, options);
+  while (batchStartOptions.size > 30) {
+    const oldest = batchStartOptions.keys().next().value;
+    if (!oldest) break;
+    batchStartOptions.delete(oldest);
+  }
+  persistBatchStartOptions();
+}
 function filterBatchOptionsForRepositories(options: BatchStartOptions, repositoryIds: Set<string>): BatchStartOptions {
   return {
     ...options,
@@ -2662,7 +2691,7 @@ async function loadUpstreamRepairPlan(repositoryId: string): Promise<void> {
     const dialog = upstreamRepair.value;
     if (requestId !== upstreamRepairRequest || dialog?.repositoryId !== repositoryId) return;
     if (plan.upstream) {
-      actionMessage.value = `${dialog.repositoryName}：当前分支已关联 ${plan.upstream}`;
+
       upstreamRepair.value = null;
       await query.refetch();
       return;
@@ -2715,7 +2744,7 @@ async function executeUpstreamRepair(input: UpstreamRepairRequest): Promise<void
   upstreamRepairBusy.value = true;
   dialog.error = '';
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.repairUpstream(repositoryId, input);
     if (selectedRepository.value?.config.id === repositoryId) {
@@ -2723,7 +2752,7 @@ async function executeUpstreamRepair(input: UpstreamRepairRequest): Promise<void
       branchSnapshot.value = output.result.branches;
     }
     upstreamRepair.value = null;
-    actionMessage.value = `${dialog.repositoryName}：${output.operation.message}`;
+
     await Promise.all([query.refetch(), operationsQuery.refetch()]);
   } catch (error) {
     const current = upstreamRepair.value;
@@ -2870,7 +2899,7 @@ async function retryOperation(operation: OperationRecord): Promise<void> {
             ? await api.syncRepository(operation.repositoryId, { stashFirst, rebase, ffOnly })
             : await api.pushRepository(operation.repositoryId);
     cacheRepositoryStatus(output.result);
-    actionMessage.value = `${operation.repositoryName}：${output.operation.message}`;
+
     await Promise.all([operationsQuery.refetch(), query.refetch()]);
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '重试 Git 操作失败';
@@ -2902,9 +2931,9 @@ async function retryActiveBatchIssues(): Promise<void> {
     const remembered = batchStartOptions.get(batch.id);
     const retryOptions = remembered ? filterBatchOptionsForRepositories(remembered, new Set(repositoryIds)) : {};
     const { batch: nextBatch } = await api.startBatch(batch.type, repositoryIds, retryOptions);
-    batchStartOptions.set(nextBatch.id, retryOptions);
+    rememberBatchStartOptions(nextBatch.id, retryOptions);
     activeBatchId.value = nextBatch.id;
-    actionMessage.value = `批量 ${batchTypeLabel(batch.type)} 未完成项已重新入队，共 ${nextBatch.total} 个仓库`;
+
     await operationsQuery.refetch();
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '批量重试启动失败';
@@ -2924,8 +2953,7 @@ async function cancelActiveBatch(): Promise<void> {
   batchCancelBusy.value = true;
   actionError.value = '';
   try {
-    const result = await api.cancelBatch(batch.id);
-    actionMessage.value = result.message;
+    await api.cancelBatch(batch.id);
     await operationsQuery.refetch();
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '停止批次失败';
@@ -3511,7 +3539,7 @@ async function switchRepositoryProtocol(repository: RepositoryStatus): Promise<v
   const conversion = convertRemoteUrl(repository.remoteUrl ?? '', target);
   if (!conversion.ok) {
     actionError.value = `${repository.config.name}：${conversion.reason}`;
-    actionMessage.value = '';
+    clearActionMessage();
     return;
   }
   const accepted = await requestConfirmation({
@@ -3529,10 +3557,9 @@ async function switchRepositoryProtocol(repository: RepositoryStatus): Promise<v
   if (!accepted) return;
   remoteProtocolBusy.value = repository.config.id;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
-    const output = await api.switchRemoteProtocol(repository.config.id, target);
-    actionMessage.value = `${repository.config.name}：${output.operation.message}`;
+    await api.switchRemoteProtocol(repository.config.id, target);
     await Promise.all([query.refetch(), loadCredentials()]);
   } catch (error) {
     actionError.value = `${repository.config.name}：${error instanceof Error ? error.message : '切换远端协议失败'}`;
@@ -3548,7 +3575,7 @@ async function switchHostProtocol(host: RemoteCredentialHost): Promise<void> {
   const targets = convertibleHostRepositories(host);
   if (targets.length === 0) {
     actionError.value = `${host.host} 下没有可自动切换到 ${protocolLabel(target)} 的仓库`;
-    actionMessage.value = '';
+    clearActionMessage();
     return;
   }
   const previews = targets
@@ -3575,7 +3602,7 @@ async function switchHostProtocol(host: RemoteCredentialHost): Promise<void> {
   const key = credentialHostKey(host.protocol, host.host);
   remoteProtocolBusy.value = key;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const result = await api.switchRemoteProtocolBatch(target, targets.map((repository) => repository.config.id));
     const confirmed = result.switched.filter((item) => item.verification === 'reachable').length;
@@ -3585,7 +3612,7 @@ async function switchHostProtocol(host: RemoteCredentialHost): Promise<void> {
     if (needsCredential > 0) parts.push(`${needsCredential} 个待录入凭证`);
     if (result.skipped.length) parts.push(`跳过 ${result.skipped.length} 个`);
     if (result.failed.length) parts.push(`失败 ${result.failed.length} 个`);
-    actionMessage.value = `${host.host}：${parts.join('，')}`;
+
     if (result.failed.length) {
       actionError.value = `失败：${result.failed.map((item) => `${item.name}（${item.message}）`).join('；')}`;
     }
@@ -3683,14 +3710,14 @@ async function loadRepositoryRemotes(repositoryId: string): Promise<void> {
 async function afterRemoteMutation(
   repositoryId: string,
   result: RepositoryRemoteMutation,
-  message: string,
+  _message: string,
 ): Promise<void> {
   const remotes = new Map(repositoryRemotes.value);
   remotes.set(repositoryId, result.remotes);
   repositoryRemotes.value = remotes;
   remoteDefaultName.value = result.defaultRemote;
   // 改动的是默认远端（重命名 / 删除）时必须把风险说出来，而不是留到下次 Pull 才发现。
-  actionMessage.value = `${repositoryNameById(repositoryId)}：${message}${result.warning ? `。${result.warning}` : ''}`;
+
   await query.refetch();
 }
 
@@ -3720,7 +3747,7 @@ async function submitAddRemote(repositoryId: string): Promise<void> {
 
   remoteBusy.value = `${repositoryId}:add`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.addRepositoryRemote(repositoryId, { name, url });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3764,7 +3791,7 @@ async function changeRemoteUrl(repositoryId: string, remote: RepositoryRemote): 
 
   remoteBusy.value = `${repositoryId}:${remote.name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.setRepositoryRemoteUrl(repositoryId, { name: remote.name, url });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3812,7 +3839,7 @@ async function renameRemote(repositoryId: string, remote: RepositoryRemote): Pro
 
   remoteBusy.value = `${repositoryId}:${remote.name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.renameRepositoryRemote(repositoryId, { name: remote.name, nextName });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3845,7 +3872,7 @@ async function removeRemote(repositoryId: string, remote: RepositoryRemote): Pro
 
   remoteBusy.value = `${repositoryId}:${remote.name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.removeRepositoryRemote(repositoryId, { name: remote.name });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3918,7 +3945,7 @@ async function saveCredential(): Promise<void> {
     await api.saveRemoteCredential({ host, username, secret: credentialForm.secret });
     // 立刻清空口令字段：它已经进了系统钥匙串，留在输入框里没有意义。
     credentialForm.secret = '';
-    actionMessage.value = `${host} 的凭证已保存；使用该主机的仓库现在都能访问`;
+
     await loadCredentials();
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '保存凭证失败';
@@ -3941,8 +3968,7 @@ async function removeCredential(host: string): Promise<void> {
   credentialRemoving.value = host;
   actionError.value = '';
   try {
-    const { removed } = await api.removeRemoteCredential(host);
-    actionMessage.value = removed ? `${host} 的凭证已移除` : `${host} 没有可移除的凭证`;
+    await api.removeRemoteCredential(host);
     await loadCredentials();
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '移除凭证失败';
@@ -4036,7 +4062,7 @@ async function removeRoot(rootId: string, rootPath: string): Promise<void> {
     await api.removeRoot(rootId);
     if (scanRootId.value === rootId) scanRootId.value = Object.keys(query.data.value?.roots ?? {}).find((id) => id !== rootId) ?? '';
     scanCandidates.value = [];
-    actionMessage.value = `目录 ${rootName} 已移除`;
+
     await query.refetch();
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '移除根目录失败';
@@ -4051,7 +4077,7 @@ async function scanRepositories(): Promise<void> {
   actionError.value = '';
   try {
     scanCandidates.value = (await api.scanRoot(scanRootId.value)).candidates;
-    actionMessage.value = `发现 ${scanCandidates.value.length} 个 Git 仓库`;
+
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '扫描失败';
   } finally {
@@ -4065,7 +4091,7 @@ async function addRepository(candidate: ScanCandidate): Promise<void> {
   try {
     await api.addRepository(candidate);
     candidate.alreadyAdded = true;
-    actionMessage.value = `${candidate.name} 已加入工作台`;
+
     await query.refetch();
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '添加失败';
@@ -4081,7 +4107,7 @@ async function togglePinned(repository: RepositoryStatus): Promise<void> {
   try {
     const pinned = !repository.config.pinned;
     await api.updateRepository(repository.config.id, { pinned });
-    actionMessage.value = `${repository.config.name}：${pinned ? '已置顶' : '已取消置顶'}`;
+
     await query.refetch();
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '更新置顶状态失败';
@@ -4138,7 +4164,7 @@ async function saveRepositoryEditor(): Promise<void> {
       aiCommitPolicy: edit.aiCommitPolicy,
       capabilities: { ...edit.capabilities },
     });
-    actionMessage.value = `${edit.name} 配置已保存`;
+
     repositoryEdit.value = null;
     repositoryEditSnapshot.value = '';
     await query.refetch();
@@ -4166,7 +4192,7 @@ async function removeRepository(repository: RepositoryStatus): Promise<void> {
     await api.removeRepository(repository.config.id);
     selectedRepository.value = null;
     await query.refetch();
-    actionMessage.value = `已把 ${repository.config.name} 移出工作台，本地目录未改动`;
+
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '移出工作台失败';
   } finally {
@@ -4199,13 +4225,7 @@ async function pruneMissingRepositories(): Promise<void> {
       selectedRepository.value = null;
     }
     await query.refetch();
-    if (result.removed.length === 0) {
-      actionWarning.value = '未清理任何仓库：目标目录已重新出现';
-    } else if (result.skipped.length > 0) {
-      actionMessage.value = `已清理 ${result.removed.length} 个缺失仓库，${result.skipped.length} 个因目录重新出现而跳过`;
-    } else {
-      actionMessage.value = `已清理 ${result.removed.length} 个路径缺失的仓库`;
-    }
+    if (result.removed.length === 0) actionWarning.value = '未清理任何仓库：目标目录已重新出现';
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : '清理缺失仓库失败';
   } finally {
@@ -4313,7 +4333,7 @@ async function runBatch(type: BatchOperationType): Promise<void> {
     const queuedIds = batchEligibleRepositoryIds(targetRepositories, type);
     const startOptions = { ffOnly: batchFfOnly, rebase: batchRebase };
     const { batch } = await api.startBatch(type, queuedIds, startOptions);
-    batchStartOptions.set(batch.id, startOptions);
+    rememberBatchStartOptions(batch.id, startOptions);
     activeBatchId.value = batch.id;
     selectedRepository.value = null;
     // 刻意不自动弹「操作记录」抽屉：抽屉带遮罩会把列表压暗，反倒把行内/工具栏的实时进度挡住。
@@ -4404,7 +4424,7 @@ async function executeBatchPushBranches(repositoryIds: string[]): Promise<void> 
   try {
     const startOptions = { modes: dialog.modes, targets };
     const { batch } = await api.startBatch('push-branches', repositoryIds, startOptions);
-    batchStartOptions.set(batch.id, startOptions);
+    rememberBatchStartOptions(batch.id, startOptions);
     batchPushBranches.value = null;
     activeBatchId.value = batch.id;
     selectedRepository.value = null;
@@ -4522,7 +4542,7 @@ function closeBatchMerge(): void {
  * 单仓操作的收尾：等这个批次跑完，刷新当前仓库抽屉并给出结果提示——不关抽屉、不跳主界面、
  * 不打开操作记录（那是工作台批量才需要的）。轮询失败只重试，最多约 36 秒。
  */
-async function settleSingleRepositoryBatch(batchId: string, repositoryId: string, label: string): Promise<void> {
+async function settleSingleRepositoryBatch(batchId: string, repositoryId: string, _label: string): Promise<void> {
   // 等批次期间禁用该仓操作按钮（workspaceBusy 包含此标志），避免重复提交；
   // 结束时先解除再刷新，否则 refreshRepositoryWorkspace 会被 workspaceBusy 挡回。
   repositorySettling.value = true;
@@ -4539,9 +4559,9 @@ async function settleSingleRepositoryBatch(batchId: string, repositoryId: string
       const batch = payload.batches.find((item) => item.id === batchId);
       if (!batch || batch.state !== 'completed') continue;
       const operation = payload.operations.find((item) => item.batchId === batchId && item.repositoryId === repositoryId);
-      if (operation?.state === 'success') actionMessage.value = `${label}完成${operation.message ? `：${operation.message}` : ''}`;
-      else if (operation?.state === 'skipped') actionMessage.value = `${label}：${operation.message || '没有可执行的内容'}`;
-      else actionMessage.value = `${label}未完成：${operation?.message ?? '请在操作记录查看详情'}`;
+      if (operation?.state === 'success') void 0;
+      else if (operation?.state === 'skipped') void 0;
+      else void 0;
       break;
     }
   } finally {
@@ -4580,12 +4600,12 @@ async function executeBatchMerge(repositoryIds: string[], deleteMergedBranches =
   try {
     const startOptions = { mergeTargets, deleteMergedBranches };
     const { batch } = await api.startBatch('merge-branches', mergeTargets.map((item) => item.repositoryId), startOptions);
-    batchStartOptions.set(batch.id, startOptions);
+    rememberBatchStartOptions(batch.id, startOptions);
     batchMerge.value = null;
     activeBatchId.value = batch.id;
     void operationsQuery.refetch();
     if (fromRepoDrawer && singleRepoId) {
-      actionMessage.value = '合并已提交，正在执行…';
+
       void settleSingleRepositoryBatch(batch.id, singleRepoId, '合并');
     } else {
       // 不自动弹抽屉：合并进度留在工具栏与仓库行，需要明细再点历史图标。
@@ -4701,7 +4721,7 @@ async function executeBatchPull(repositoryIds: string[], ffOnly = false, rebase 
   try {
     const startOptions = { pullTargets, ffOnly, rebase };
     const { batch } = await api.startBatch('pull-branches', pullTargets.map((item) => item.repositoryId), startOptions);
-    batchStartOptions.set(batch.id, startOptions);
+    rememberBatchStartOptions(batch.id, startOptions);
     batchPull.value = null;
     activeBatchId.value = batch.id;
     void operationsQuery.refetch();
@@ -4713,7 +4733,7 @@ async function executeBatchPull(repositoryIds: string[], ffOnly = false, rebase 
       actionWarning.value = '';
     }
     if (fromRepoDrawer && singleRepoId) {
-      actionMessage.value = '多分支拉取已提交，正在执行…';
+
       void settleSingleRepositoryBatch(batch.id, singleRepoId, '多分支拉取');
     } else {
       // 不自动弹抽屉：拉取进度留在工具栏与仓库行，需要明细再点历史图标。
@@ -4775,7 +4795,7 @@ async function openForcePush(): Promise<void> {
     const output = await api.forcePush(repository.config.id, preview.remoteHead);
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       selectedRepository.value = output.result;
-      actionMessage.value = output.message;
+
     }
     await Promise.all([query.refetch(), operationsQuery.refetch(), loadRepositoryBranches(repository.config.id)]);
   } catch (error) {
@@ -4805,7 +4825,7 @@ async function pruneRepositoryWorktrees(): Promise<void> {
     const output = await api.pruneWorktrees(repository.config.id);
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       branchSnapshot.value = output.branches;
-      actionMessage.value = '已清理失效 Worktree';
+
     }
     await Promise.all([query.refetch(), operationsQuery.refetch()]);
   } catch (error) {
@@ -4894,7 +4914,7 @@ async function runRepositoryAction(action: 'fetch' | 'pull' | 'sync' | 'push'): 
   }
   repositoryAction.value = action;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output =
       action === 'fetch'
@@ -4905,9 +4925,6 @@ async function runRepositoryAction(action: 'fetch' | 'pull' | 'sync' | 'push'): 
             ? await api.syncRepository(repository.config.id, { stashFirst, rebase, ffOnly })
             : await api.pushRepository(repository.config.id);
     cacheRepositoryStatus(output.result);
-    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = output.operation.message;
-    }
     await Promise.all([
       query.refetch(),
       isCurrentRepositoryContext(repository.config.id, contextVersion)
@@ -5014,7 +5031,7 @@ async function executePushBranches(names: string[]): Promise<void> {
     rememberPushBranches(dialog.repositoryId, names);
     if (pushBranches.value === dialog) dialog.result = output.result;
     cacheRepositoryStatus(output.result.status);
-    actionMessage.value = output.operation.message;
+
     await Promise.all([
       query.refetch(),
       operationsQuery.refetch(),
@@ -5181,7 +5198,7 @@ async function runBranchMutation(options: {
 
   branchSwitchBusy.value = options.busyKey;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await options.execute(repository.config.id, snapshot);
     const contextCurrent = isCurrentRepositoryContext(repository.config.id, contextVersion);
@@ -5191,7 +5208,7 @@ async function runBranchMutation(options: {
       repositoryFiles.value = output.result.files;
       branchSnapshot.value = output.result.branches;
       closeBranchPanel(true);
-      actionMessage.value = output.operation.message;
+
       options.onSuccess?.();
     }
     await Promise.all([
@@ -5539,7 +5556,7 @@ async function resolveAllRepositoryConflicts(strategy: 'ours' | 'theirs'): Promi
   const contextVersion = repositoryContextVersion;
   conflictBusy.value = `bulk:${strategy}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.resolveConflictsBulk(repository.config.id, strategy);
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
@@ -5552,7 +5569,7 @@ async function resolveAllRepositoryConflicts(strategy: 'ours' | 'theirs'): Promi
         const first = skipped.slice(0, 3).map((item) => `${item.path}（${item.reason}）`).join('、');
         parts.push(`${skipped.length} 个跳过：${first}${skipped.length > 3 ? ' 等' : ''}`);
       }
-      actionMessage.value = parts.join('；');
+
     }
     scheduleStageRefresh();
   } catch (error) {
@@ -5575,14 +5592,14 @@ async function undoResolvedConflict(path: string): Promise<void> {
   const contextVersion = repositoryContextVersion;
   conflictBusy.value = `unresolve:${path}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.unresolveConflict(repository.config.id, { ...(file ? { fileId: file.id } : {}), path });
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       selectedRepository.value = output.status;
       repositoryFiles.value = output.files;
       resolvedConflictPaths.value = resolvedConflictPaths.value.filter((item) => item !== path);
-      actionMessage.value = `${path} 已恢复冲突标记`;
+
     }
     scheduleStageRefresh();
   } catch (error) {
@@ -5624,14 +5641,14 @@ async function resolveRepositoryConflict(
   const contextVersion = repositoryContextVersion;
   conflictBusy.value = `${file.id}:${strategy}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.resolveConflict(repository.config.id, { fileId: file.id, strategy, expectedConflictFingerprint });
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       selectedRepository.value = output.status;
       repositoryFiles.value = output.files;
       if (strategy === 'ours' || strategy === 'theirs' || strategy === 'mark-resolved') recordResolvedConflict(file.path);
-      actionMessage.value = `${file.path} ${label}完成`;
+
     }
     // 和暂存一样：dashboard 全量重扫不该占着 `conflictBusy`。一次合并冲突常常有好几个
     // 文件要逐个解决，等扫描（54 个仓库约 400 ms）会让下一个文件的按钮一直是禁用的。
@@ -5713,7 +5730,7 @@ async function runOperationContinuation(mode: 'continue' | 'skip' | 'abort'): Pr
   const contextVersion = repositoryContextVersion;
   operationBusy.value = mode;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output =
       mode === 'continue'
@@ -5724,7 +5741,7 @@ async function runOperationContinuation(mode: 'continue' | 'skip' | 'abort'): Pr
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       selectedRepository.value = output.result.status;
       repositoryFiles.value = output.result.files;
-      actionMessage.value = output.operation.message;
+
     }
     await Promise.all([
       query.refetch(),
@@ -5755,7 +5772,7 @@ async function applyDiffHunks(hunkIndex: number): Promise<void> {
   const contextVersion = repositoryContextVersion;
   hunkActionBusy.value = { index: hunkIndex, action: 'stage' };
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.applyHunks(repository.config.id, {
       fileId: dialog.fileId,
@@ -5765,9 +5782,7 @@ async function applyDiffHunks(hunkIndex: number): Promise<void> {
     if (!isCurrentRepositoryContext(repository.config.id, contextVersion)) return;
     selectedRepository.value = output.status;
     repositoryFiles.value = output.files;
-    actionMessage.value = `${output.result.path} ${
-      dialog.kind === 'unstaged' ? '已暂存所选差异块' : '已取消暂存所选差异块'
-    }`;
+
 
     // 与文件级暂存同理：不 await 全量重扫。按块暂存是连续动作（一块接一块点），
     // 而 dashboard 重扫一次要 400 ms 上下；等它会把 `hunkActionBusy` 一直挂在那里，
@@ -5811,7 +5826,7 @@ async function discardDiffHunks(hunkIndex: number): Promise<void> {
   if (!accepted || !isCurrentRepositoryContext(repository.config.id, contextVersion) || hunkActionBusy.value !== null || hunkActionBlocked.value) return;
   hunkActionBusy.value = { index: hunkIndex, action: 'discard' };
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.applyHunks(repository.config.id, {
       fileId: dialog.fileId,
@@ -5821,7 +5836,7 @@ async function discardDiffHunks(hunkIndex: number): Promise<void> {
     if (!isCurrentRepositoryContext(repository.config.id, contextVersion)) return;
     selectedRepository.value = output.status;
     repositoryFiles.value = output.files;
-    actionMessage.value = `${output.result.path} 已丢弃所选差异块`;
+
     // 与按块暂存同理：不 await 全量重扫，交给合并刷新，函数返回后 diff 立刻重读。
     scheduleStageRefresh();
   } catch (error) {
@@ -5843,9 +5858,6 @@ async function openRepository(target: 'finder' | 'terminal' | 'vscode'): Promise
   actionError.value = '';
   try {
     await api.openRepository(repository.config.id, target);
-    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = `已在 ${target === 'finder' ? 'Finder' : target === 'terminal' ? 'Terminal' : 'VS Code'} 打开`;
-    }
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       actionError.value = error instanceof Error ? error.message : '打开本地仓库失败';
@@ -6057,13 +6069,13 @@ async function createTagAtCommit(hash: string): Promise<void> {
   const contextVersion = repositoryContextVersion;
   tagBusy.value = `create:${name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.createTag(repository.config.id, { name, target: hash, message: '', push: false });
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       repositoryTags.value = output.result.tags;
       if (output.result.status) selectedRepository.value = output.result.status;
-      actionMessage.value = `已在 ${hash.slice(0, 7)} 创建标签 ${name}`;
+
     }
     await Promise.all([query.refetch(), operationsQuery.refetch()]);
   } catch (error) {
@@ -6098,7 +6110,7 @@ async function createRepositoryTag(): Promise<void> {
   const contextVersion = repositoryContextVersion;
   tagBusy.value = `create:${name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.createTag(repository.config.id, {
       name,
@@ -6107,7 +6119,7 @@ async function createRepositoryTag(): Promise<void> {
       push,
     });
     if (applyTagMutationResult(repository, output.result.tags, output.result.status, contextVersion)) {
-      actionMessage.value = output.operation.message;
+
       tagForm.name = '';
       tagForm.message = '';
       // 「创建并推送」成功：远端已经有这个标签且指向同一条提交，不用等下一次探测。
@@ -6142,12 +6154,10 @@ async function deleteRepositoryTag(tag: TagEntry): Promise<void> {
   const contextVersion = repositoryContextVersion;
   tagBusy.value = `delete:${tag.name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.deleteTag(repository.config.id, { name: tag.name, expectedHash: tag.hash });
-    if (applyTagMutationResult(repository, output.result.tags, output.result.status, contextVersion)) {
-      actionMessage.value = output.operation.message;
-    }
+    applyTagMutationResult(repository, output.result.tags, output.result.status, contextVersion);
     await Promise.all([query.refetch(), operationsQuery.refetch()]);
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
@@ -6174,12 +6184,11 @@ async function pushRepositoryTag(tag: TagEntry): Promise<void> {
   const contextVersion = repositoryContextVersion;
   tagBusy.value = `push:${tag.name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     // 不传 remote：由服务端用仓库配置的 defaultRemote，避免客户端写死 remote 名。
-    const output = await api.pushTag(repository.config.id, { name: tag.name });
+    await api.pushTag(repository.config.id, { name: tag.name });
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = output.operation.message;
       // 刚推成功：远端已经有这个标签，不必等下一次探测。
       remoteTags.value = new Map([...remoteTags.value, [tag.name, tag.targetHash]]);
       remoteTagsKnown.value = true;
@@ -6214,11 +6223,11 @@ async function deleteRepositoryRemoteTag(tag: TagEntry): Promise<void> {
   const contextVersion = repositoryContextVersion;
   tagBusy.value = `delete-remote:${tag.name}`;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.deleteRemoteTag(repository.config.id, { name: tag.name, expectedHash: tag.hash });
     if (applyTagMutationResult(repository, output.result.tags, output.result.status, contextVersion)) {
-      actionMessage.value = output.operation.message;
+
       const next = new Map(remoteTags.value);
       next.delete(tag.name);
       remoteTags.value = next;
@@ -6258,7 +6267,7 @@ async function executeStashCreation(input: {
     if (contextCurrent) {
       repositoryStashes.value = output.result.stashes;
       if (!input.fileIds?.length) stashMessage.value = '';
-      actionMessage.value = output.operation.message;
+
     }
     await Promise.all([
       query.refetch(),
@@ -6371,7 +6380,7 @@ async function applyRepositoryStash(stash: StashEntry): Promise<void> {
     const contextCurrent = isCurrentRepositoryContext(repository.config.id, contextVersion);
     if (contextCurrent) {
       repositoryStashes.value = output.result.stashes;
-      actionMessage.value = output.operation.message;
+
     }
     await Promise.all([
       query.refetch(),
@@ -6425,7 +6434,7 @@ async function popRepositoryStash(stash: StashEntry): Promise<void> {
     if (contextCurrent) {
       repositoryStashes.value = output.result.stashes;
       selectedRepository.value = output.result.status;
-      actionMessage.value = output.operation.message;
+
     }
     await Promise.all([
       query.refetch(),
@@ -6473,7 +6482,7 @@ async function dropRepositoryStash(stash: StashEntry): Promise<void> {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       repositoryStashes.value = output.result.stashes;
       selectedRepository.value = output.result.status;
-      actionMessage.value = output.operation.message;
+
     }
     await Promise.all([query.refetch(), operationsQuery.refetch()]);
   } catch (error) {
@@ -6537,7 +6546,7 @@ async function applyFilesStage(
   filesLoading.value = false;
   fileActionId.value = files[0]!.id;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   let completed = 0;
   try {
     const pathsToWrite = files.map((file) => file.path);
@@ -6621,7 +6630,7 @@ async function discardRepositoryFile(file: FileChange): Promise<void> {
   filesLoading.value = false;
   fileDiscardId.value = file.id;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     if (isNewFile) {
       const output = await api.discardUntrackedFiles(repository.config.id, [file.id]);
@@ -6629,8 +6638,8 @@ async function discardRepositoryFile(file: FileChange): Promise<void> {
         repositoryFiles.value = output.files;
         const failure = output.result.failed[0];
         if (failure) actionError.value = `未删除：${failure.message}`;
-        else if (output.result.trashed.length) actionMessage.value = `已把 ${file.path} 移到系统废纸篓`;
-        else if (output.result.indexedOnly.length) actionMessage.value = `${file.path} 只有暂存记录，已取消暂存`;
+        else if (output.result.trashed.length) void 0;
+        else if (output.result.indexedOnly.length) void 0;
       }
     } else if (viaTracked) {
       const output = await api.discardTrackedFiles(repository.config.id, [file.id]);
@@ -6691,7 +6700,7 @@ async function discardAllRepositoryFiles(): Promise<void> {
   filesLoading.value = false;
   fileDiscardBatchBusy.value = true;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.discardAllFiles(repository.config.id);
     if (!isCurrentRepositoryContext(repository.config.id, contextVersion)) return;
@@ -6704,7 +6713,7 @@ async function discardAllRepositoryFiles(): Promise<void> {
       const firstSkips = skipped.slice(0, 3).map((item) => `${item.path}（${item.reason}）`).join('、');
       parts.push(`${skipped.length} 个跳过：${firstSkips}${skipped.length > 3 ? ` 等 ${skipped.length} 个` : ''}`);
     }
-    actionMessage.value = parts.join('；');
+
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       actionError.value = error instanceof Error ? error.message : '丢弃全部本地改动失败';
@@ -6726,9 +6735,6 @@ async function openRepositoryFile(file: FileChange | IgnoredEntry | MarkedFile, 
   actionError.value = '';
   try {
     await api.openRepository(repository.config.id, target, file.id);
-    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = `${file.path} 已在${target === 'reveal' ? '访达中显示' : ' VS Code 中打开'}`;
-    }
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       actionError.value = error instanceof Error ? error.message : '打开文件失败';
@@ -6752,7 +6758,7 @@ async function ignoreRepositoryFile(
   filesLoading.value = false;
   ignoreBusyId.value = file.id;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.ignoreRule(repository.config.id, {
       fileId: file.id,
@@ -6760,12 +6766,8 @@ async function ignoreRepositoryFile(
       scope,
       ...(pattern ? { pattern } : {}),
     });
-    const where = target === 'gitignore' ? '.gitignore' : '.git/info/exclude';
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       repositoryFiles.value = output.files;
-      actionMessage.value = output.result.created
-        ? `已写入 ${where}：${output.result.pattern}`
-        : `${where} 中已有这条规则：${output.result.pattern}`;
     }
     scheduleStageRefresh();
     if (showIgnoredFiles.value) await loadRepositoryIgnoredFiles(repository.config.id, { background: true });
@@ -6828,15 +6830,13 @@ async function setRepositoryAssumeUnchanged(file: FileChange | MarkedFile, assum
   filesLoading.value = false;
   assumeBusyId.value = file.id;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.setAssumeUnchanged(repository.config.id, { fileId: file.id, assumed });
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       repositoryFiles.value = output.files;
       markedFiles.value = output.marked;
-      actionMessage.value = assumed
-        ? `已标记 ${output.result.path}：本地修改不再进入提交、只在本机生效；该文件会从工作区清单移到「已标记」，一旦它被提交，标记会自动失效。`
-        : `已取消标记 ${output.result.path}`;
+
     }
     scheduleStageRefresh();
   } catch (error) {
@@ -6881,7 +6881,7 @@ async function removeRepositoryIgnoreRule(file: IgnoreFileRules, rule: IgnoreRul
   const busyId = ignoreRuleRowId(file, rule);
   ignoreRuleBusy.value = busyId;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.removeIgnoreRule(repository.config.id, {
       target: file.target,
@@ -6889,7 +6889,7 @@ async function removeRepositoryIgnoreRule(file: IgnoreFileRules, rule: IgnoreRul
       pattern: rule.text,
     });
     repositoryFiles.value = output.files;
-    actionMessage.value = `已移除规则：${output.result.pattern}`;
+
     scheduleStageRefresh();
     await loadRepositoryIgnoreRules(repository.config.id);
     if (showIgnoredFiles.value) await loadRepositoryIgnoredFiles(repository.config.id, { background: true });
@@ -6909,9 +6909,6 @@ async function openRepositoryIgnoreFile(target: IgnoreTarget): Promise<void> {
   actionError.value = '';
   try {
     await api.openRepository(repository.config.id, 'editor', undefined, target);
-    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = `已在 VS Code 中打开 ${target === 'gitignore' ? '.gitignore' : '.git/info/exclude'}`;
-    }
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       actionError.value = error instanceof Error ? error.message : '打开忽略文件失败';
@@ -6928,13 +6925,13 @@ async function unignoreRepositoryFile(file: FileChange | IgnoredEntry): Promise<
   const contextVersion = repositoryContextVersion;
   ignoreBusyId.value = file.id;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
     const output = await api.unignoreFile(repository.config.id, file.id);
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       repositoryFiles.value = output.files;
       // 没移除不等于失败，但结果要用户另找地方处理，所以是 warning 而不是 success。
-      if (output.result.removed) actionMessage.value = output.message;
+      if (output.result.removed) void 0;
       else actionWarning.value = output.message;
     }
     scheduleStageRefresh();
@@ -7058,10 +7055,9 @@ async function submitCommit(): Promise<void> {
   commitBusy.value = true;
   actionError.value = '';
   try {
-    const output = await api.commit(repository.config.id, message, preview.fingerprint, false);
+    await api.commit(repository.config.id, message, preview.fingerprint, false);
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       composer.clearDraft();
-      actionMessage.value = output.message;
     }
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion))
@@ -7108,7 +7104,7 @@ async function amendLastCommit(): Promise<void> {
   const message = composer.message.value.trim();
   if (!message.split('\n')[0]?.trim()) {
     actionError.value = '修正提交需要先填写提交标题';
-    actionMessage.value = '';
+    clearActionMessage();
     return;
   }
 
@@ -7117,7 +7113,7 @@ async function amendLastCommit(): Promise<void> {
   const snapshot = await loadLastCommit(repository.config.id);
   if (!snapshot?.commit || snapshot.blocked) {
     actionError.value = `${snapshot?.blocked ?? '当前无法修正提交（可能还没有提交）'}`;
-    actionMessage.value = '';
+    clearActionMessage();
     return;
   }
 
@@ -7143,11 +7139,10 @@ async function amendLastCommit(): Promise<void> {
   const contextVersion = repositoryContextVersion;
   rewriteBusy.value = 'amend';
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
-    const output = await api.amendCommit(repository.config.id, { message, fingerprint: snapshot.fingerprint });
+    await api.amendCommit(repository.config.id, { message, fingerprint: snapshot.fingerprint });
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = output.operation.message;
       composer.clearDraft();
     }
   } catch (error) {
@@ -7173,7 +7168,7 @@ async function undoLastCommit(): Promise<void> {
   const snapshot = await loadLastCommit(repository.config.id);
   if (!snapshot?.commit || snapshot.blocked) {
     actionError.value = `${snapshot?.blocked ?? '当前无法撤销提交（可能还没有提交）'}`;
-    actionMessage.value = '';
+    clearActionMessage();
     return;
   }
 
@@ -7201,12 +7196,9 @@ async function undoLastCommit(): Promise<void> {
   const contextVersion = repositoryContextVersion;
   rewriteBusy.value = 'undo';
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
-    const output = await api.undoCommit(repository.config.id, { fingerprint: snapshot.fingerprint });
-    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = output.operation.message;
-    }
+    await api.undoCommit(repository.config.id, { fingerprint: snapshot.fingerprint });
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion))
       actionError.value = `${error instanceof Error ? error.message : '撤销提交失败'}`;
@@ -7237,7 +7229,7 @@ async function replayHistoryCommit(hash: string, kind: 'revert' | 'cherry-pick')
     detail = await api.commitDetail(repository.config.id, hash);
   } catch (error) {
     actionError.value = `${error instanceof Error ? error.message : '无法读取该提交'}`;
-    actionMessage.value = '';
+    clearActionMessage();
     return;
   }
   const subject = detail.subject;
@@ -7271,14 +7263,10 @@ async function replayHistoryCommit(hash: string, kind: 'revert' | 'cherry-pick')
   const contextVersion = repositoryContextVersion;
   replayBusy.value = kind;
   actionError.value = '';
-  actionMessage.value = '';
+  clearActionMessage();
   try {
-    const output = isRevert
-      ? await api.revertCommit(repository.config.id, hash)
-      : await api.cherryPickCommit(repository.config.id, hash);
-    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
-      actionMessage.value = output.operation.message;
-    }
+    if (isRevert) await api.revertCommit(repository.config.id, hash);
+    else await api.cherryPickCommit(repository.config.id, hash);
   } catch (error) {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       actionError.value = `${error instanceof Error ? error.message : `${label}失败`}`;
@@ -7440,7 +7428,7 @@ async function submitClone(options: { confirm?: boolean } = {}): Promise<void> {
     if (created) selectRepository(created);
     // 提示落在抽屉里：先打开抽屉再写消息，否则消息会先出现在舰队页那条状态行上，
     // 抽屉一开就跟着换位，看着像闪了一下。仓库名默认取自目录名，念一遍就够。
-    actionMessage.value = `已克隆 ${result.repository.name} 并加入舰队`;
+
   } catch (error) {
     // 这里存原始 stderr：认证分类要靠它，展示时再经 cloneErrorText 去掉进度行。
     const message = error instanceof Error ? error.message : '未知错误';
