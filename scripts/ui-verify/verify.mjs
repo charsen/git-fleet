@@ -420,7 +420,7 @@ await runGroup(
   add('当前分区有 aria-current', !!cur, cur ? cur.textContent.trim() : 'none');
   const close = document.querySelector('.manage-close');
   add('关闭键是 32px 方钮', close && Math.round(close.getBoundingClientRect().width) === 32, close ? Math.round(close.getBoundingClientRect().width) : 'missing');
-  add('弹窗不超出视口', modal.getBoundingClientRect().bottom <= window.innerHeight + 1 && modal.getBoundingClientRect().right <= window.innerWidth + 1, JSON.stringify(modal.getBoundingClientRect().toJSON()));
+  add('弹窗不超出视口', !!modal && modal.getBoundingClientRect().bottom <= window.innerHeight + 1 && modal.getBoundingClientRect().right <= window.innerWidth + 1, modal ? JSON.stringify(modal.getBoundingClientRect().toJSON()) : 'missing');
 `,
 );
 
