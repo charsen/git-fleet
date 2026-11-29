@@ -721,7 +721,7 @@ const chartHeight = gridTop + 7 * (cellSize + cellGap);
  * 是「一列一周」这个画法在短窗口上的极限——把格子放大到填满，一格得 80px，
  * 七行就是 665px 高的色块墙。
  *
- * 界线定在半年（183 天）：覆盖「近 3 个月」与「近 6 个月」两档预设。
+ * 界线定在约 9 个月（280 天）：覆盖「近 3 个月」「近 6 个月」以及 184–280 天的自定义范围。
  *
  * 半年这一档原来留在网格画法里（26 列 × 18px = 654pt），理由是「热力图在那还站得住」。
  * 但站得住不等于好看：1302pt 的卡片里它只占 50.2%，右边空出 645pt，图例跟着图的右边缘
@@ -734,7 +734,7 @@ const chartHeight = gridTop + 7 * (cellSize + cellGap);
  * 代价是 183 天时柱宽降到 ~4.4px（1302pt 宽卡片），比 91 天时的 8.9px 细一半——
  * 半年视图看的是起伏，不是某一天，这个密度仍读得出趋势。
  */
-const dailyBarMaxDays = 183;
+const dailyBarMaxDays = 280;
 const windowDayCount = computed(() => {
   const { start, end } = activeRange.value;
   if (!isIsoDate(start) || !isIsoDate(end)) return 0;
@@ -786,9 +786,9 @@ const minRenderedCell = 9;
  * 抖一下，这是「换周期后不好看」最主要的来源，比留白更刺眼。
  *
  * 现在：列数够多（近一年以上，52 列）时仍放宽到 26px，让 1920 以上的宽屏铺得满；
- * 半年以内的窗口已经改走日柱（见上面的 `dailyBarMaxDays`），走到这里的网格最少
- * 也是 27 列（184 天），所以下面那一档钉在 18px——它得和相邻的日柱视图保持同高
- * （日柱恒定 176，27 列用 18px 时卡片 187，差 11pt；放大到 22px 就变 229，差 53）。
+ * 280 天以内的窗口已经改走日柱（见上面的 `dailyBarMaxDays`），走到这里的网格最少
+ * 也有 41 列（281 天），所以仍用 26px 档；日柱视图保持 176 高，切换周期时卡片
+ * 高度变化控制在可接受范围内。
  */
 const widePlotColumns = 40;
 const maxRenderedCell = computed(() => (gridWeeks.value.length >= widePlotColumns ? 26 : 18));

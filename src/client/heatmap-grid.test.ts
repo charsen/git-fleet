@@ -520,6 +520,21 @@ describe('layoutDailyBars', () => {
     expect(layout.ticks.length).toBeLessThanOrEqual(7);
   });
 
+  it('280 天自定义区间也按日柱铺满，不留下半幅空白', () => {
+    const start = new Date(2026, 0, 1);
+    const points = Array.from({ length: 280 }, (_, index) => {
+      const date = new Date(start);
+      date.setDate(date.getDate() + index);
+      return { date: localIsoDate(date), count: (index % 5) + 1 };
+    });
+    const layout = layoutDailyBars(points, { width: 1332, plotHeight: 132 });
+
+    expect(layout.bars).toHaveLength(280);
+    expect(layout.barWidth).toBeGreaterThanOrEqual(2);
+    const lastSlot = layout.slots[layout.slots.length - 1];
+    expect(lastSlot.x + lastSlot.width).toBeCloseTo(1332, 5);
+  });
+
   it('日期刻度不超过上限，首尾不被裁到绘图区外', () => {
     for (const total of [7, 45, 91]) {
       const layout = layoutDailyBars(points(new Array(total).fill(1)), { width: 1332, plotHeight: 132 });
