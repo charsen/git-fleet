@@ -8,6 +8,7 @@ const props = defineProps<{
   plan: BatchPullBranchesPlan | null;
   loading: boolean;
   refreshing: boolean;
+  stashFirst: boolean;
   busy: boolean;
   error: string;
   modes: BatchPullBranchMode[];
@@ -16,6 +17,7 @@ const emit = defineEmits<{
   close: [];
   pull: [repositoryIds: string[], ffOnly: boolean, rebase: boolean];
   refresh: [];
+  'change-stash': [value: boolean];
   'change-modes': [modes: BatchPullBranchMode[]];
 }>();
 
@@ -37,6 +39,9 @@ function chooseRebase(event: Event): void {
 }
 function chooseFfOnly(event: Event): void {
   if ((event.target as HTMLInputElement).checked) rebase.value = false;
+}
+function changeStash(event: Event): void {
+  emit('change-stash', (event.target as HTMLInputElement).checked);
 }
 
 const rows = computed(() => props.plan?.repositories ?? []);
@@ -146,6 +151,10 @@ function blockedSummary(row: BatchPullBranchesPlan['repositories'][number]): str
           <label class="batch-pull-ff-only" title="仅对当前分支生效：本地与远端分叉时直接停止，不产生合并提交">
             <input v-model="ffOnly" type="checkbox" :disabled="busy || loading" @change="chooseFfOnly($event)" />
             <span>只允许快进（当前分支分叉则停止）</span>
+          </label>
+          <label class="batch-pull-ff-only" title="仅当前分支：工作区有未提交改动时先自动 Stash，Pull 完成后尝试恢复">
+            <input :checked="stashFirst" type="checkbox" :disabled="busy || loading" @change="changeStash($event)" />
+            <span>工作区有改动时自动 Stash（当前分支）</span>
           </label>
         </div>
 

@@ -142,6 +142,7 @@ async function evaluateBranch(
   branch: LocalBranch,
   isCurrent: boolean,
   dirty: boolean,
+  stashFirst = false,
 ): Promise<BatchPullBranchPlanItem> {
   const remoteRef = trackedRemoteRef(branch, remote, isCurrent);
   const { behind, ahead, remoteHead } = await divergenceFromRemote(cwd, branch.name, remoteRef);
@@ -159,7 +160,7 @@ async function evaluateBranch(
     if (!branch.upstream) return { ...base, blocker: `当前分支没有 upstream，先用单仓 Pull 建立跟踪` };
     // 只有确实落后时才让脏工作区成为阻塞；已经是最新（behind=0）时无需拉取，
     // 不能让它显示成「工作区有未提交改动」而掩盖「已是最新」。
-    if (dirty && behind > 0) return { ...base, blocker: '工作区有未提交改动，先提交或收起后再拉取' };
+    if (dirty && behind > 0 && !stashFirst) return { ...base, blocker: '工作区有未提交改动，先提交或收起后再拉取' };
     return base;
   }
   if (branch.worktreePath) return { ...base, blocker: `已在其他 worktree 检出（${branch.worktreePath}）` };
@@ -179,6 +180,7 @@ export async function pullBranchesPlan(
   config: RepositoriesConfig,
   repository: RepositoryConfig,
   modes: BatchPullBranchMode[],
+  options: { stashFirst?: boolean } = {},
 ): Promise<BatchPullBranchRepositoryPlan> {
   const status = await scanRepository(config, repository);
   const empty = (blocker: string): BatchPullBranchRepositoryPlan => ({
@@ -225,7 +227,7 @@ export async function pullBranchesPlan(
       skipped.push({ name, reason: '本地没有这条分支' });
       continue;
     }
-    items.push(await evaluateBranch(cwd, remote, branch, name === snapshot.currentBranch, dirty));
+    items.push(await evaluateBranch(cwd, remote, branch, name === snapshot.currentBranch, dirty, options.stashFirst === true));
   }
 
   return {
@@ -259,7 +261,7 @@ export async function pullBranches(
   config: RepositoriesConfig,
   repository: RepositoryConfig,
   cwd: string,
-  input: { branches: string[]; ffOnly?: boolean; rebase?: boolean },
+  input: { branches: string[]; ffOnly?: boolean; rebase?: boolean; stashFirst?: boolean },
 ): Promise<PullBranchesResult> {
   const status = await scanRepository(config, repository);
   if (!status.available) throw safetyBlockedError('仓库不可用');
@@ -330,6 +332,7 @@ export async function pullBranches(
       const pulled = await pullRepository(config, repository, cwd, {
         ffOnly: input.ffOnly === true,
         rebase: input.rebase === true,
+        stashFirst: input.stashFirst === true,
       });
       results.push({
         name,

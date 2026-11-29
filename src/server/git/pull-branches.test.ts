@@ -166,6 +166,15 @@ describe('pullBranchesPlan', () => {
     expect(plan.pending).toBe(1);
   });
 
+  it('开启自动 Stash 后，落后的脏当前分支仍可规划', async () => {
+    const { worker, config, repository } = await fixture();
+    await appendFile(path.join(worker, 'README.md'), 'dirty-before-stash\n');
+
+    const plan = await pullBranchesPlan(config, repository, ['current', 'default'], { stashFirst: true });
+    expect(plan.branches.find((branch) => branch.name === 'dev')).toMatchObject({ behind: 1, blocker: null });
+    expect(plan.pending).toBe(2);
+  });
+
   it('工作区不干净但当前分支已是最新时不误标为阻塞', async () => {
     const { worker, config, repository } = await fixture();
     // 当前 dev 先追上远端，再制造未提交改动；此时它没有可拉内容，不应显示脏工作区阻塞。

@@ -831,6 +831,7 @@ const batchPull = ref<{
   plan: BatchPullBranchesPlan | null;
   loading: boolean;
   refreshing: boolean;
+  stashFirst: boolean;
   error: string;
 } | null>(null);
 const batchPullBusy = ref(false);
@@ -4514,6 +4515,7 @@ async function openRepositoryPullBranches(): Promise<void> {
     plan: null as BatchPullBranchesPlan | null,
     loading: true,
     refreshing: false,
+    stashFirst: false,
     error: '',
   };
   // 同批量入口：必须拿 ref 读回来的响应式代理，直接改原始对象界面不会动。
@@ -4667,6 +4669,7 @@ async function openBatchPull(): Promise<void> {
     plan: null as BatchPullBranchesPlan | null,
     loading: true,
     refreshing: false,
+    stashFirst: false,
     error: '',
   };
   // 必须拿 ref 读回来的响应式代理：直接改刚才那个原始对象不会触发渲染，
@@ -4680,7 +4683,7 @@ async function loadBatchPullPlan(dialog: NonNullable<typeof batchPull.value>, re
   dialog.refreshing = refresh;
   dialog.error = '';
   try {
-    const { plan } = await api.batchPullBranchesPlan(dialog.repositoryIds, dialog.modes, refresh);
+    const { plan } = await api.batchPullBranchesPlan(dialog.repositoryIds, dialog.modes, refresh, dialog.stashFirst);
     if (batchPull.value === dialog) dialog.plan = plan;
   } catch (error) {
     if (batchPull.value === dialog) {
@@ -4699,6 +4702,13 @@ async function refreshBatchPullPlan(): Promise<void> {
   const dialog = batchPull.value;
   if (!dialog || dialog.loading || dialog.refreshing || batchPullBusy.value) return;
   await loadBatchPullPlan(dialog, true);
+}
+
+async function changeBatchPullStash(stashFirst: boolean): Promise<void> {
+  const dialog = batchPull.value;
+  if (!dialog || dialog.loading || dialog.refreshing || batchPullBusy.value) return;
+  dialog.stashFirst = stashFirst;
+  await loadBatchPullPlan(dialog);
 }
 
 /** 档位变化就重读一次快照：档位决定挑哪些分支，旧清单不能复用。 */
@@ -4747,7 +4757,7 @@ async function executeBatchPull(repositoryIds: string[], ffOnly = false, rebase 
   dialog.error = '';
   actionError.value = '';
   try {
-    const startOptions = { pullTargets, ffOnly, rebase };
+    const startOptions = { pullTargets, ffOnly, rebase, stashFirst: dialog.stashFirst };
     const { batch } = await api.startBatch('pull-branches', pullTargets.map((item) => item.repositoryId), startOptions);
     rememberBatchStartOptions(batch.id, startOptions);
     batchPull.value = null;
@@ -9355,11 +9365,13 @@ onBeforeUnmount(() => {
       :plan="batchPull.plan"
       :loading="batchPull.loading"
       :refreshing="batchPull.refreshing"
+      :stash-first="batchPull.stashFirst"
       :busy="batchPullBusy"
       :error="batchPull.error"
       :modes="batchPull.modes"
       @close="closeBatchPull"
       @refresh="refreshBatchPullPlan"
+      @change-stash="changeBatchPullStash"
       @pull="(ids, ffOnly, rebase) => executeBatchPull(ids, ffOnly, rebase)"
       @change-modes="changeBatchPullModes"
     />

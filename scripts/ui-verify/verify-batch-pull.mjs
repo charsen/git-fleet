@@ -378,8 +378,8 @@ const afterFfOnly = await ev(`[...document.querySelectorAll('.batch-pull-integra
 await ev(`[...document.querySelectorAll('.batch-pull-integration input[type=checkbox]')].forEach((el) => { if (el.checked) el.click(); })`);
 await shot('01-pull-dialog-1440.png');
 record('批量拉取-整合方式', [
-  { n: '当前分支有 Rebase / 只允许快进两个选项', ok: integrationLabels.length === 2 && integrationLabels.some((x) => x.includes('Rebase')) && integrationLabels.some((x) => x.includes('只允许快进')), d: JSON.stringify(integrationLabels) },
-  { n: '默认两项都不勾选', ok: integrationBefore.length === 2 && integrationBefore.every((x) => x === false), d: JSON.stringify(integrationBefore) },
+  { n: '当前分支有 Rebase / 只允许快进 / 自动 Stash 三个选项', ok: integrationLabels.length === 3 && integrationLabels.some((x) => x.includes('Rebase')) && integrationLabels.some((x) => x.includes('只允许快进')) && integrationLabels.some((x) => x.includes('自动 Stash')), d: JSON.stringify(integrationLabels) },
+  { n: '三个选项默认都不勾选', ok: integrationBefore.length === 3 && integrationBefore.every((x) => x === false), d: JSON.stringify(integrationBefore) },
   { n: '勾 Rebase 会取消只允许快进', ok: afterRebase[0] === true && afterRebase[1] === false, d: JSON.stringify(afterRebase) },
   { n: '勾只允许快进会取消 Rebase', ok: afterFfOnly[0] === false && afterFfOnly[1] === true, d: JSON.stringify(afterFfOnly) },
 ]);

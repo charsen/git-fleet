@@ -1012,7 +1012,7 @@ export async function buildApp() {
     };
   });
   app.post('/api/batches/pull-branches/plan', async (request) => {
-    const { repositoryIds, modes, refresh } = batchPullBranchesPlanRequestSchema.parse(request.body ?? {});
+    const { repositoryIds, modes, refresh, stashFirst } = batchPullBranchesPlanRequestSchema.parse(request.body ?? {});
     const config = await loadRepositories();
     const repositories = batchScopeRepositories(config, repositoryIds);
     // 默认纯本地读（本地分支 + 已有的远端跟踪 ref），不为了几十行预览让每个仓库各 fetch。
@@ -1027,7 +1027,7 @@ export async function buildApp() {
             await fetchRepository(config, repository, status.absolutePath).catch(() => undefined);
           }
         }
-        return pullBranchesPlan(config, repository, [...modes]);
+        return pullBranchesPlan(config, repository, [...modes], { stashFirst: stashFirst === true });
       },
     );
     const ordered = pushableFirst(planned, (item) => item.blocker === null && item.pending > 0);
@@ -1050,7 +1050,7 @@ export async function buildApp() {
     };
   });
   app.post('/api/batches', async (request, reply) => {
-    const { type, repositoryIds, modes, targets, mergeTargets, pullTargets, deleteMergedBranches, ffOnly, rebase, background } = batchRequestSchema.parse(request.body);
+    const { type, repositoryIds, modes, targets, mergeTargets, pullTargets, deleteMergedBranches, ffOnly, rebase, stashFirst, background } = batchRequestSchema.parse(request.body);
     // 多分支推送复用 push 的能力位与安全跳过判定：它是「推分支」这件事的另一种选法，
     // 不该要求仓库再额外开一个不存在的能力开关。fetch / pull 各自照旧。
     // 双线合并用 commit 位：它会在 dev / 主分支上产生合并提交，禁提交的仓库不该走这条路。
@@ -1173,6 +1173,7 @@ export async function buildApp() {
             branches,
             ffOnly: ffOnly === true,
             rebase: rebase === true,
+            stashFirst: stashFirst === true,
           });
           // 任一条失败都按「需处理」记：已更新的那几条照常生效，但这一仓确实还有陈旧分支。
           if (output.branches.some((item) => item.state === 'failed')) {
@@ -1239,6 +1240,7 @@ export async function buildApp() {
               onProgress: (message) => reportOperationProgress(repository.id, `Pull · ${message}`),
               ffOnly: ffOnly === true,
               rebase: rebase === true,
+              stashFirst: stashFirst === true,
             })
             : await pushRepository(freshConfig, repository, absolutePath, (message) =>
               reportOperationProgress(repository.id, `Push · ${message}`));

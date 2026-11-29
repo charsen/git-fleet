@@ -505,6 +505,8 @@ export const batchRequestSchema = z.object({
   ffOnly: z.boolean().optional(),
   /** 只有 `type: 'pull'` / `pull-branches` 用；当前分支用 rebase 整合，不产生合并提交。 */
   rebase: z.boolean().optional(),
+  /** 只有 `type: 'pull'` / `pull-branches` 用；当前分支可先自动 Stash。 */
+  stashFirst: z.boolean().optional(),
   // 只有 `type: 'push-branches'` 用；其余类型带上也不报错，服务端忽略。
   modes: z
     .array(z.enum(['current', 'default', 'dev']))
@@ -633,6 +635,8 @@ export const batchPullBranchesPlanRequestSchema = z.object({
   repositoryIds: z.array(z.string().min(3).max(120)).min(1).max(100).optional(),
   /** 显式刷新远端跟踪 ref 后再预检；默认只读本地快照，避免几十仓无谓 Fetch。 */
   refresh: z.boolean().optional(),
+  /** 当前分支落后且工作区有改动时，先自动 Stash 再 Pull。 */
+  stashFirst: z.boolean().optional(),
   modes: z
     .array(z.enum(['current', 'default', 'dev']))
     .min(1)

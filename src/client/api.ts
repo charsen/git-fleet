@@ -442,7 +442,7 @@ export const api = {
    */
   cancelBatch: (batchId: string) =>
     request<{ canceled: boolean; message: string }>(`/api/batches/${batchId}/cancel`, { method: 'POST' }),
-  startBatch: (type: BatchOperationType, repositoryIds?: string[], options: { modes?: BatchPushBranchMode[]; targets?: BatchPushBranchTargets; mergeTargets?: BatchMergeTargets; pullTargets?: BatchPullBranchTargets; deleteMergedBranches?: boolean; ffOnly?: boolean; rebase?: boolean; background?: boolean } = {}) =>
+  startBatch: (type: BatchOperationType, repositoryIds?: string[], options: { modes?: BatchPushBranchMode[]; targets?: BatchPushBranchTargets; mergeTargets?: BatchMergeTargets; pullTargets?: BatchPullBranchTargets; deleteMergedBranches?: boolean; ffOnly?: boolean; rebase?: boolean; stashFirst?: boolean; background?: boolean } = {}) =>
     request<{ batch: OperationsPayload['batches'][number] }>('/api/batches', {
       method: 'POST',
       body: JSON.stringify({
@@ -457,6 +457,7 @@ export const api = {
         // 用户勾了「Rebase / 只允许快进」却按默认 merge 执行，静默改写分支历史。
         ffOnly: options.ffOnly,
         rebase: options.rebase,
+        stashFirst: options.stashFirst,
         background: options.background,
       }),
     }),
@@ -467,10 +468,10 @@ export const api = {
       body: JSON.stringify({ repositoryIds, modes }),
     }),
   /** 多分支 Pull 的预检：按所选档位逐仓列出每条分支落后多少、能不能快进，只读。 */
-  batchPullBranchesPlan: (repositoryIds: string[] | undefined, modes: BatchPullBranchMode[], refresh = false) =>
+  batchPullBranchesPlan: (repositoryIds: string[] | undefined, modes: BatchPullBranchMode[], refresh = false, stashFirst = false) =>
     request<{ plan: BatchPullBranchesPlan }>('/api/batches/pull-branches/plan', {
       method: 'POST',
-      body: JSON.stringify({ repositoryIds, modes, refresh }),
+      body: JSON.stringify({ repositoryIds, modes, refresh, stashFirst }),
     }),
   /** 双线合并的预检：逐仓算「哪些非双线分支要合到哪几条线、各自什么形态」，只读。 */
   batchMergeBranchesPlan: (repositoryIds: string[] | undefined, targets?: string[]) =>
