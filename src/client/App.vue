@@ -303,10 +303,12 @@ function readDashboardSnapshot(): { data: DashboardPayload; savedAt: number } | 
 }
 const dashboardSnapshot = readDashboardSnapshot();
 
+const dashboardHasFocus = ref(typeof document === 'undefined' ? true : document.hasFocus());
 const query = useQuery({
   queryKey: ['dashboard'],
   queryFn: api.dashboard,
-  refetchInterval: 15_000,
+  // 应用在前台时保持 15 秒；切到后台/其他应用后降到 60 秒，避免看不见的扫描继续抢 Git 锁。
+  refetchInterval: () => (dashboardHasFocus.value ? 15_000 : 60_000),
   // 轮询已经保证 15 秒一次新鲜数据。默认 staleTime 是 0，于是**文档每次由隐藏转
   // 可见**（隐藏 / 最小化 / 切 Space）都会立刻再全量扫一遍所有仓库（每个仓库 5 个
   // git 子进程，54 个仓库约 400ms）；与热力图同样的取舍：对齐成轮询周期，这段往返
@@ -3299,7 +3301,11 @@ async function maybeRunAutomaticFetch(): Promise<void> {
 }
 
 function handleWindowFocus(): void {
+  dashboardHasFocus.value = true;
   void runAutomaticFetchCheck();
+}
+function handleWindowBlur(): void {
+  dashboardHasFocus.value = false;
 }
 
 function handleDocumentScroll(): void {
@@ -3356,6 +3362,7 @@ onMounted(() => {
     autoFetchClock.value = Date.now();
   }, autoFetchClockTickMs);
   window.addEventListener('focus', handleWindowFocus);
+  window.addEventListener('blur', handleWindowBlur);
   window.addEventListener('online', runAutomaticFetchCheck);
   window.addEventListener('keydown', handleGlobalShortcut);
   window.addEventListener('keydown', noteEscapeKeydown, true);
@@ -3376,6 +3383,7 @@ onBeforeUnmount(() => {
   scrollbarVisibilityTimer = null;
   document.documentElement.classList.remove('is-scrolling');
   window.removeEventListener('focus', handleWindowFocus);
+  window.removeEventListener('blur', handleWindowBlur);
   window.removeEventListener('online', runAutomaticFetchCheck);
   window.removeEventListener('keydown', handleGlobalShortcut);
   window.removeEventListener('keydown', noteEscapeKeydown, true);
