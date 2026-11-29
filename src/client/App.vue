@@ -8845,9 +8845,9 @@ onBeforeUnmount(() => {
                   <p v-else-if="releaseCheck.reason" class="action-hint ai-key-error" role="status"><AlertTriangle :size="14" />{{ releaseCheck.reason }}</p>
                   <p v-else-if="updateAvailable" class="manage-hint"><BadgeCheck :size="14" />发现新版本 <code>v{{ releaseCheck.latest }}</code>。</p>
                   <p v-else class="manage-hint"><Check :size="14" />已是最新版本。</p>
-                  <div class="manage-panel-actions">
-                    <button class="secondary-button" :disabled="updateCheckBusy" @click="checkForUpdates()"><LoaderCircle v-if="updateCheckBusy" :size="16" class="spinning" /><CloudDownload v-else :size="16" />{{ updateCheckBusy ? '正在检查' : '检查更新' }}</button>
-                    <UpdateDownloadControl v-if="updateAvailable" :url="releaseCheck?.releaseUrl ?? null" />
+                  <p class="manage-hint">检查更新使用右上角的云下载按钮；这里只显示当前版本与云端检查结果。</p>
+                  <div v-if="updateAvailable" class="manage-panel-actions">
+                    <UpdateDownloadControl :url="releaseCheck?.releaseUrl ?? null" />
                   </div>
                 </div>
               </section>
