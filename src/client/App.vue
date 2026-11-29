@@ -3308,6 +3308,8 @@ async function maybeRunAutomaticFetch(): Promise<void> {
 function handleWindowFocus(): void {
   dashboardHasFocus.value = true;
   noteDashboardActivity();
+  // 失焦期间降到 60 秒，回前台立即补一次，避免用户回来先看到旧数据。
+  void query.refetch();
   void runAutomaticFetchCheck();
 }
 function handleWindowBlur(): void {
