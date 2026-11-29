@@ -193,6 +193,7 @@ import { confirmationBlocked, confirmationInputError, useConfirmation, type Conf
 import { provideFileListView, type FileListView } from './file-list-view';
 import { useOperationsStream } from './use-operations-stream';
 import { replaceDashboardRepository } from './dashboard-cache';
+import { dashboardPollInterval } from './dashboard-polling';
 import { fetchBatchResultMessage } from '../shared/fetch-result';
 import {
   hasLatestReleaseTag,
@@ -313,7 +314,7 @@ const query = useQuery({
   queryKey: ['dashboard'],
   queryFn: api.dashboard,
   // 应用在前台时保持 15 秒；切到后台/其他应用后降到 60 秒，避免看不见的扫描继续抢 Git 锁。
-  refetchInterval: () => (dashboardHasFocus.value && Date.now() - dashboardLastActivityAt.value < 120_000 ? 15_000 : 60_000),
+  refetchInterval: () => dashboardPollInterval(dashboardHasFocus.value, dashboardLastActivityAt.value),
   // 轮询已经保证 15 秒一次新鲜数据。默认 staleTime 是 0，于是**文档每次由隐藏转
   // 可见**（隐藏 / 最小化 / 切 Space）都会立刻再全量扫一遍所有仓库（每个仓库 5 个
   // git 子进程，54 个仓库约 400ms）；与热力图同样的取舍：对齐成轮询周期，这段往返
