@@ -2396,12 +2396,11 @@ const autoFetchDescription = computed(() => {
   return `浏览器打开期间每 ${autoFetchIntervalLabel(interval)} Fetch 全部已启用仓库${countdown ? `，下一轮${countdown}` : ''}`;
 });
 
-type ManageSection = 'update' | 'feedback' | 'profile' | 'appearance' | 'ai' | 'remote' | 'repositories' | 'transfer';
+type ManageSection = 'feedback' | 'profile' | 'appearance' | 'ai' | 'remote' | 'repositories' | 'transfer';
 
 // 设置弹窗的分区导航沿用仓库工作台侧栏同一套写法（RepositoryWorkspace 的 nav）：
 // button + aria-current="page" + 计数徽标，不引入第二套标签页语义。
 const manageNav = computed(() => [
-  { id: 'update' as const, label: '检查更新', icon: CloudDownload, count: updateAvailable.value ? 1 : null },
   { id: 'feedback' as const, label: '反馈', icon: MessageCircle, count: null },
   { id: 'profile' as const, label: '个人信息', icon: UserRound, count: null },
   { id: 'appearance' as const, label: '界面显示', icon: Palette, count: null },
@@ -8855,22 +8854,7 @@ onBeforeUnmount(() => {
             </nav>
 
             <div ref="managePane" class="setup-scroll">
-              <section v-if="manageSection === 'update'" class="manage-section">
-                <div class="manage-pane-heading"><span class="manage-pane-icon"><CloudDownload :size="17" /></span><div><strong>检查更新</strong><small>手动检查不受三天限制；启动时超过三天自动检查</small></div></div>
-                <div class="manage-panel">
-                  <div class="manage-panel-head"><strong>Moo Fleet <code>v{{ appVersion }}</code></strong><small>检查结果来自云端更新服务</small></div>
-                  <p v-if="!releaseCheck" class="manage-hint"><CloudDownload :size="14" />点击下方按钮检查是否有新版本。</p>
-                  <p v-else-if="releaseCheck.reason" class="action-hint ai-key-error" role="status"><AlertTriangle :size="14" />{{ releaseCheck.reason }}</p>
-                  <p v-else-if="updateAvailable" class="manage-hint"><BadgeCheck :size="14" />发现新版本 <code>v{{ releaseCheck.latest }}</code>。</p>
-                  <p v-else class="manage-hint"><Check :size="14" />已是最新版本。</p>
-                  <p class="manage-hint">检查更新使用右上角的云下载按钮；这里只显示当前版本与云端检查结果。</p>
-                  <div v-if="updateAvailable" class="manage-panel-actions">
-                    <UpdateDownloadControl :url="releaseCheck?.releaseUrl ?? null" />
-                  </div>
-                </div>
-              </section>
-
-              <section v-else-if="manageSection === 'feedback'" class="manage-section">
+              <section v-if="manageSection === 'feedback'" class="manage-section">
                 <div class="manage-pane-heading">
                   <span class="manage-pane-icon"><MessageCircle :size="17" /></span>
                   <div><strong>反馈</strong><small>提交问题、查看回复</small></div>
