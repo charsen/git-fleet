@@ -7779,7 +7779,7 @@ onBeforeUnmount(() => {
       <section class="command-strip" role="radiogroup" aria-label="仓库摘要筛选，使用方向键移动">
         <button class="summary-block summary-total" :class="{ active: stateFilter === 'all' }" role="radio" :aria-checked="stateFilter === 'all'" :tabindex="summaryRovingIndex === 0 ? 0 : -1" @focus="summaryRovingIndex = 0" @keydown="moveRovingFocus($event, '.summary-block')" @click="filterFromSummary('all')">
           <span class="summary-icon"><FolderGit2 :size="17" /></span>
-          <div><strong :data-zero="summary.total === 0">{{ summary.total }}</strong><span>仓库总数</span></div>
+          <div><strong :data-zero="summary.total === 0">{{ summary.total }}</strong><span>可用仓库</span></div>
         </button>
         <button class="summary-block summary-attention" :class="{ active: stateFilter === 'today' }" role="radio" :aria-checked="stateFilter === 'today'" :tabindex="summaryRovingIndex === 1 ? 0 : -1" @focus="summaryRovingIndex = 1" @keydown="moveRovingFocus($event, '.summary-block')" @click="filterFromSummary('today')">
           <span class="summary-icon"><ListTodo :size="17" /></span>
@@ -7806,7 +7806,7 @@ onBeforeUnmount(() => {
       <div v-if="missingRepositories.length > 0" class="missing-repos-alert" role="status" aria-live="polite">
         <span class="missing-repos-text">
           <AlertTriangle :size="15" />
-          <span><strong>{{ missingRepositories.length }}</strong> 个仓库本地目录已不存在，未计入仓库总数</span>
+          <span><strong>{{ missingRepositories.length }}</strong> 个仓库本地目录已不存在，未计入可用仓库</span>
         </span>
         <button class="compact-button missing-repos-clean" :disabled="pruneBusy" @click="pruneMissingRepositories">
           <LoaderCircle v-if="pruneBusy" :size="14" class="spinning" /><Trash2 v-else :size="14" />清理缺失仓库
