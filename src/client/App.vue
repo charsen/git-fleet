@@ -286,6 +286,23 @@ const markedLoad = createForegroundLoad();
 /** 后台 tick 的静默刷新同一时间只跑一次，避免慢请求叠加。 */
 let backgroundRefreshInFlight = false;
 
+/** 首屏快照：先渲染上次成功结果，再用 15 秒轮询校准；不改变服务端扫描事实。 */
+const dashboardSnapshotStorageKey = 'moo-fleet:dashboard-snapshot:v1';
+function readDashboardSnapshot(): { data: DashboardPayload; savedAt: number } | null {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(dashboardSnapshotStorageKey) ?? 'null');
+    if (!parsed || typeof parsed !== 'object') return null;
+    const candidate = parsed as { data?: unknown; savedAt?: unknown };
+    if (!candidate.data || typeof candidate.data !== 'object' || typeof candidate.savedAt !== 'number') return null;
+    const data = candidate.data as DashboardPayload;
+    if (!Array.isArray(data.repositories) || !Array.isArray(data.roots)) return null;
+    return { data, savedAt: candidate.savedAt };
+  } catch {
+    return null;
+  }
+}
+const dashboardSnapshot = readDashboardSnapshot();
+
 const query = useQuery({
   queryKey: ['dashboard'],
   queryFn: api.dashboard,
@@ -295,6 +312,17 @@ const query = useQuery({
   // git 子进程，54 个仓库约 400ms）；与热力图同样的取舍：对齐成轮询周期，这段往返
   // 就不再白付。写操作后的刷新走显式 `query.refetch()`，不受 staleTime 影响。
   staleTime: 15_000,
+  initialData: dashboardSnapshot?.data,
+  initialDataUpdatedAt: dashboardSnapshot?.savedAt,
+});
+
+watch(() => query.data.value, (data) => {
+  if (!data) return;
+  try {
+    localStorage.setItem(dashboardSnapshotStorageKey, JSON.stringify({ data, savedAt: Date.now() }));
+  } catch {
+    // 快照只是首屏优化，localStorage 满/禁用时静默退回等待服务端。
+  }
 });
 
 const heatmapEnabled = computed(() => activeWorkspace.value === 'analytics');
