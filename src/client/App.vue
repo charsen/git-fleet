@@ -7861,7 +7861,7 @@ onBeforeUnmount(() => {
                 :title="batchAvailability.pull.detail"
                 @click="runBatch('pull')"
               >
-                <LoaderCircle v-if="batchIsBusy('pull')" :size="14" class="spinning" /><ArrowDown v-else :size="14" />Pull <span class="batch-action-count" :class="{ 'batch-action-count--running': batchIsRunning('pull') }">{{ batchActionCount('pull', batchAvailability.pull.eligible) }}</span>
+                <LoaderCircle v-if="batchIsBusy('pull')" :size="14" class="spinning" /><ArrowDown v-else :size="14" />Pull <span class="batch-action-scope">当前</span> <span class="batch-action-count" :class="{ 'batch-action-count--running': batchIsRunning('pull') }">{{ batchActionCount('pull', batchAvailability.pull.eligible) }}</span>
               </button>
               <button
                 class="compact-button batch-action-button batch-action-push-more"
@@ -7883,7 +7883,7 @@ onBeforeUnmount(() => {
                 :title="batchAvailability.push.detail"
                 @click="runBatch('push')"
               >
-                <LoaderCircle v-if="batchIsBusy('push')" :size="14" class="spinning" /><ArrowUp v-else :size="14" />Push <span class="batch-action-count" :class="{ 'batch-action-count--running': batchIsRunning('push') }">{{ batchActionCount('push', batchAvailability.push.eligible) }}</span>
+                <LoaderCircle v-if="batchIsBusy('push')" :size="14" class="spinning" /><ArrowUp v-else :size="14" />Push <span class="batch-action-scope">当前</span> <span class="batch-action-count" :class="{ 'batch-action-count--running': batchIsRunning('push') }">{{ batchActionCount('push', batchAvailability.push.eligible) }}</span>
               </button>
               <button
                 class="compact-button batch-action-button batch-action-push-more"

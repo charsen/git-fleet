@@ -506,6 +506,7 @@ button:disabled { cursor: not-allowed; opacity: .48; transform: none !important;
 .batch-progress-link { padding: 0; border: 0; background: transparent; color: var(--color-info); font: inherit; font-size: 0.928571rem; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .batch-progress-link:hover { color: var(--color-text-strong); }
 .batch-action-button { white-space: nowrap; }
+.batch-action-scope { color: var(--color-text-muted); font-size: .785714rem; font-weight: 400; }
 .batch-action-count { min-width: 20px; height: 18px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; color: var(--color-brand); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--color-brand) 13%, transparent); font: 600 0.928571rem var(--code-font-family, 'JetBrains Mono', monospace); }
 /* 批次执行中：按钮图标改成转圈，右侧数字换成真实进度 3/6。 */
 .batch-action-count--running { min-width: 44px; color: var(--color-info); background: color-mix(in srgb, var(--color-info) 20%, transparent); font-variant-numeric: tabular-nums; }
