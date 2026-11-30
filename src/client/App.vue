@@ -991,6 +991,8 @@ function noticeChannel(severity: NoticeSeverity, clears: readonly NoticeSeverity
 }
 const actionWarning = noticeChannel('warning', ['warning']);
 const actionError = noticeChannel('error', ['error']);
+/** 长耗时远端操作的进度；用 progress 消息条而不是阻塞遮罩，操作期间仍能看到仓库内容。 */
+const branchProgress = noticeChannel('progress', ['progress']);
 
 /**
  * 批次跑完的那句结论。
@@ -5525,13 +5527,20 @@ async function deleteRepositoryRemoteBranch(branch: BranchesSnapshot['remoteBran
       tone: 'danger',
       checkboxes: primary ? [confirmPrimary] : undefined,
     },
-    execute: (repositoryId) =>
-      api.deleteRemoteBranch(repositoryId, {
-        remote: branch.remote,
-        branch: branch.branch,
-        expectedHead: branch.head,
-        confirmPrimary: primary && confirmPrimary.value,
-      }),
+    execute: async (repositoryId) => {
+      // 远端删除通常要等 2–4 秒；进度条放在仓库抽屉底部，避免确认后页面像卡死。
+      branchProgress.value = `正在删除远端分支 ${branch.remote}/${branch.branch}，等待远端确认…`;
+      try {
+        return await api.deleteRemoteBranch(repositoryId, {
+          remote: branch.remote,
+          branch: branch.branch,
+          expectedHead: branch.head,
+          confirmPrimary: primary && confirmPrimary.value,
+        });
+      } finally {
+        branchProgress.value = '';
+      }
+    },
     failureMessage: '删除远端分支失败',
   });
 }
