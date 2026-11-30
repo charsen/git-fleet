@@ -79,7 +79,7 @@ const props = defineProps<{
   branchesLoading: boolean;
   branchBlocker: string | null;
   remoteBranchBlocker: string | null;
-  /** 当前分支写操作（如 delete-remote:<branch>）；仅用于远端分支行内忙碌提示。 */
+  /** 当前分支写操作（如 delete-remote-branch:<branch>）；仅用于远端分支行内忙碌提示。 */
   branchOperationBusy?: string | null;
   busy: boolean;
   /**

@@ -993,7 +993,22 @@ function noticeChannel(severity: NoticeSeverity, clears: readonly NoticeSeverity
 const actionWarning = noticeChannel('warning', ['warning']);
 const actionError = noticeChannel('error', ['error']);
 /** 长耗时远端操作的进度；用 progress 消息条而不是阻塞遮罩，操作期间仍能看到仓库内容。 */
-const remoteOperationProgress = noticeChannel('progress', ['progress']);
+let remoteProgressOwner: NoticeOwner | null = null;
+const remoteOperationProgress = {
+  set value(text: string) {
+    if (text) {
+      // 操作可能跨过抽屉/设置面板切换，必须记住写入时的归属，结束时才能清对地方。
+      remoteProgressOwner = activeNoticeOwner.value;
+      notices.notify('progress', text, remoteProgressOwner);
+      return;
+    }
+    if (!remoteProgressOwner) return;
+    const notice = notices.noticeFor(remoteProgressOwner);
+    // 失败时 error 已经接替了 progress，结束时不能把错误一起 dismiss。
+    if (notice?.severity === 'progress') notices.dismiss(remoteProgressOwner);
+    remoteProgressOwner = null;
+  },
+};
 
 /**
  * 批次跑完的那句结论。
