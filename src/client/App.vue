@@ -5514,7 +5514,7 @@ async function deleteRepositoryRemoteBranch(branch: BranchesSnapshot['remoteBran
     value: false,
   };
   await runBranchMutation({
-    busyKey: `delete:${branch.name}`,
+    busyKey: `delete-remote:${branch.name}`,
     confirmation: {
       title: '删除远端分支',
       summary: `这会删除 ${branch.remote} 上的 refs/heads/${branch.branch}，是不可逆的远端操作。`,
@@ -6291,6 +6291,7 @@ async function deleteRepositoryRemoteTag(tag: TagEntry): Promise<void> {
   tagBusy.value = `delete-remote:${tag.name}`;
   actionError.value = '';
   clearActionMessage();
+  branchProgress.value = `正在删除远端标签 ${tag.name}，等待远端确认…`;
   try {
     const output = await api.deleteRemoteTag(repository.config.id, { name: tag.name, expectedHash: tag.hash });
     if (applyTagMutationResult(repository, output.result.tags, output.result.status, contextVersion)) {
@@ -6307,6 +6308,7 @@ async function deleteRepositoryRemoteTag(tag: TagEntry): Promise<void> {
     }
   } finally {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) tagBusy.value = null;
+    branchProgress.value = '';
   }
 }
 
@@ -8200,7 +8202,7 @@ onBeforeUnmount(() => {
           ref="repositoryWorkspace"
           :repository="selectedRepository" :files="repositoryFiles" :files-loading="filesLoading" :files-error="repositoryFilesError"
           :stashes="repositoryStashes" :tags="repositoryTags" :stashes-loading="stashesLoading" :tags-loading="tagsLoading"
-          :branches="branchSnapshot" :branches-loading="branchesLoading" :branch-blocker="localBranchSwitchBlocker" :remote-branch-blocker="branchPanelBlocker"
+          :branches="branchSnapshot" :branches-loading="branchesLoading" :branch-blocker="localBranchSwitchBlocker" :remote-branch-blocker="branchPanelBlocker" :branch-operation-busy="branchSwitchBusy"
           :busy="workspaceBusy || workspaceRefreshing" :stage-locked="stageLocked" :discard-busy="fileDiscardBatchBusy" :commit-busy="commitBusy" :refreshing="workspaceRefreshing"
           @merge-branch="openBranchMerge"
           @delete-branch="deleteRepositoryBranch"

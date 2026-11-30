@@ -78,6 +78,8 @@ const props = defineProps<{
   branchesLoading: boolean;
   branchBlocker: string | null;
   remoteBranchBlocker: string | null;
+  /** 当前分支写操作（如 delete-remote:<branch>）；仅用于远端分支行内忙碌提示。 */
+  branchOperationBusy?: string | null;
   busy: boolean;
   /**
    * 是否有「会改索引或工作区」的操作在跑（提交、切分支、丢弃、Stash…）。
@@ -646,6 +648,10 @@ function remoteDeleteBlocker(): string | null {
   if (props.repository.inProgressOperation) return '请先完成进行中的 Git 操作';
   return null;
 }
+const remoteDeletingName = computed(() => {
+  const key = props.branchOperationBusy;
+  return key?.startsWith('delete-remote:') ? key.slice('delete-remote:'.length) : null;
+});
 function deleteBlocker(branch: BranchesSnapshot['branches'][number]): string | null {
   if (branch.current) return '当前分支不能删除，请先切换分支';
   if (branch.worktreePath) return '分支被其他 Worktree 占用';
@@ -1221,12 +1227,14 @@ onBeforeUnmount(() => {
               @contextmenu="openBranchMenu($event, branch.name, true)"
               @keydown.shift.f10.prevent.stop="openBranchMenu($event, branch.name, true)"
               @keydown.exact="($event.key === 'ContextMenu') && openBranchMenu($event, branch.name, true)"
-              :class="{ selected: view === 'history' && historyReference === `refs/remotes/${branch.name}` }"
+              :class="{ selected: view === 'history' && historyReference === `refs/remotes/${branch.name}`, 'workspace-remote--busy': remoteDeletingName === branch.name }"
               :aria-pressed="view === 'history' && historyReference === `refs/remotes/${branch.name}`"
-              :aria-label="`浏览远端分支 ${branch.name}`" :title="branch.name"
+              :aria-busy="remoteDeletingName === branch.name ? 'true' : undefined"
+              :aria-label="remoteDeletingName === branch.name ? `正在删除远端分支 ${branch.name}` : `浏览远端分支 ${branch.name}`"
+              :title="remoteDeletingName === branch.name ? '正在删除远端分支…' : branch.name"
               :draggable="false" @pointerdown="startBranchDrag($event, { kind: 'remote', name: branch.name })"
               @click="clickBranch(branch.name, true)">
-              <GitBranch :size="12" aria-hidden="true" /><span>{{ branch.branch }}</span>
+              <LoaderCircle v-if="remoteDeletingName === branch.name" :size="12" class="spinning" aria-hidden="true" /><GitBranch v-else :size="12" aria-hidden="true" /><span>{{ branch.branch }}</span><small v-if="remoteDeletingName === branch.name" class="workspace-remote-status">删除中…</small>
             </button>
           </details>
           <template v-if="relatedWorktrees.length"

@@ -116,6 +116,9 @@ html.workspace-open .app-shell { width: calc(100vw - var(--fleet-page-gutter, 0p
 .workspace-branch-outgoing svg { width: .785714rem; height: .785714rem; flex: none; stroke-width: 1.75; }
 .workspace-branch.selected { background: var(--color-selection); box-shadow: inset 2px 0 var(--color-brand); }
 .workspace-remote { color: var(--color-text-muted); }
+.workspace-remote--busy { color: var(--color-info); }
+.workspace-remote--busy > span { color: var(--color-text-muted); }
+.workspace-remote-status { flex: none; color: var(--color-info); font-size: .785714rem; }
 .workspace-muted { margin: 8px 6px; display: flex; align-items: center; gap: 7px; color: var(--color-text-muted); font-size: 0.857143rem; }
 .workspace-sidebar-hint { margin: 14px 6px 0; line-height: 1.5; color: var(--color-text-muted); font-size: 0.857143rem; }
 .workspace-branches { user-select: none; }
