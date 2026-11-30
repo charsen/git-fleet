@@ -194,6 +194,7 @@ import { provideFileListView, type FileListView } from './file-list-view';
 import { useOperationsStream } from './use-operations-stream';
 import { replaceDashboardRepository } from './dashboard-cache';
 import { dashboardPollInterval } from './dashboard-polling';
+import { remoteDeleteProgressText } from './remote-operation-progress';
 import { fetchBatchResultMessage } from '../shared/fetch-result';
 import {
   hasLatestReleaseTag,
@@ -992,7 +993,7 @@ function noticeChannel(severity: NoticeSeverity, clears: readonly NoticeSeverity
 const actionWarning = noticeChannel('warning', ['warning']);
 const actionError = noticeChannel('error', ['error']);
 /** 长耗时远端操作的进度；用 progress 消息条而不是阻塞遮罩，操作期间仍能看到仓库内容。 */
-const branchProgress = noticeChannel('progress', ['progress']);
+const remoteOperationProgress = noticeChannel('progress', ['progress']);
 
 /**
  * 批次跑完的那句结论。
@@ -5514,7 +5515,7 @@ async function deleteRepositoryRemoteBranch(branch: BranchesSnapshot['remoteBran
     value: false,
   };
   await runBranchMutation({
-    busyKey: `delete-remote:${branch.name}`,
+    busyKey: `delete-remote-branch:${branch.name}`,
     confirmation: {
       title: '删除远端分支',
       summary: `这会删除 ${branch.remote} 上的 refs/heads/${branch.branch}，是不可逆的远端操作。`,
@@ -5529,7 +5530,7 @@ async function deleteRepositoryRemoteBranch(branch: BranchesSnapshot['remoteBran
     },
     execute: async (repositoryId) => {
       // 远端删除通常要等 2–4 秒；进度条放在仓库抽屉底部，避免确认后页面像卡死。
-      branchProgress.value = `正在删除远端分支 ${branch.remote}/${branch.branch}，等待远端确认…`;
+      remoteOperationProgress.value = remoteDeleteProgressText({ kind: 'branch', name: branch.branch, remote: branch.remote });
       try {
         return await api.deleteRemoteBranch(repositoryId, {
           remote: branch.remote,
@@ -5538,7 +5539,7 @@ async function deleteRepositoryRemoteBranch(branch: BranchesSnapshot['remoteBran
           confirmPrimary: primary && confirmPrimary.value,
         });
       } finally {
-        branchProgress.value = '';
+        remoteOperationProgress.value = '';
       }
     },
     failureMessage: '删除远端分支失败',
@@ -6252,6 +6253,7 @@ async function pushRepositoryTag(tag: TagEntry): Promise<void> {
   tagBusy.value = `push:${tag.name}`;
   actionError.value = '';
   clearActionMessage();
+  remoteOperationProgress.value = `正在推送远端标签 ${tag.name}，等待远端确认…`;
   try {
     // 不传 remote：由服务端用仓库配置的 defaultRemote，避免客户端写死 remote 名。
     await api.pushTag(repository.config.id, { name: tag.name });
@@ -6267,6 +6269,7 @@ async function pushRepositoryTag(tag: TagEntry): Promise<void> {
     }
   } finally {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) tagBusy.value = null;
+    remoteOperationProgress.value = '';
   }
 }
 
@@ -6288,10 +6291,10 @@ async function deleteRepositoryRemoteTag(tag: TagEntry): Promise<void> {
   if (!accepted) return;
 
   const contextVersion = repositoryContextVersion;
-  tagBusy.value = `delete-remote:${tag.name}`;
+  tagBusy.value = `delete-remote-tag:${tag.name}`;
   actionError.value = '';
   clearActionMessage();
-  branchProgress.value = `正在删除远端标签 ${tag.name}，等待远端确认…`;
+  remoteOperationProgress.value = remoteDeleteProgressText({ kind: 'tag', name: tag.name });
   try {
     const output = await api.deleteRemoteTag(repository.config.id, { name: tag.name, expectedHash: tag.hash });
     if (applyTagMutationResult(repository, output.result.tags, output.result.status, contextVersion)) {
@@ -6308,7 +6311,7 @@ async function deleteRepositoryRemoteTag(tag: TagEntry): Promise<void> {
     }
   } finally {
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) tagBusy.value = null;
-    branchProgress.value = '';
+    remoteOperationProgress.value = '';
   }
 }
 
@@ -8633,7 +8636,7 @@ onBeforeUnmount(() => {
                         :aria-label="`删除远端标签 ${tag.name}`"
                         :disabled="workspaceBusy || workspaceRefreshing || !selectedRepository.config.capabilities.push || tagOnRemote(tag) === 'missing'"
                         @click="deleteRepositoryRemoteTag(tag)"
-                      ><LoaderCircle v-if="tagBusy === `delete-remote:${tag.name}`" :size="14" class="spinning" /><CloudOff v-else :size="14" />删除远端</button>
+                      ><LoaderCircle v-if="tagBusy === `delete-remote-tag:${tag.name}`" :size="14" class="spinning" /><CloudOff v-else :size="14" />删除远端</button>
                       <button
                         class="file-action tag-delete"
                         title="删除本地标签"

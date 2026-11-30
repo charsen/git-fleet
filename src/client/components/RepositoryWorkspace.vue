@@ -49,6 +49,7 @@ import { commitSelection, fileExistsInWorktree, fileMenuItems, fileStageAction, 
 import type { Notice } from '../notices';
 import { workspacePaneWidths } from '../workspace-layout';
 import { branchDivergenceLabel, compareBranchNames } from '../branch-presentation';
+import { parseRemoteDeleteBusyKey } from '../remote-operation-progress';
 import { historyReferencesRevision } from '../history-revision';
 import ActionMenu from './ActionMenu.vue';
 import SurfaceNotice from './SurfaceNotice.vue';
@@ -649,8 +650,8 @@ function remoteDeleteBlocker(): string | null {
   return null;
 }
 const remoteDeletingName = computed(() => {
-  const key = props.branchOperationBusy;
-  return key?.startsWith('delete-remote:') ? key.slice('delete-remote:'.length) : null;
+  const target = parseRemoteDeleteBusyKey(props.branchOperationBusy);
+  return target?.kind === 'branch' ? target.name : null;
 });
 function deleteBlocker(branch: BranchesSnapshot['branches'][number]): string | null {
   if (branch.current) return '当前分支不能删除，请先切换分支';
