@@ -194,7 +194,7 @@ import { provideFileListView, type FileListView } from './file-list-view';
 import { useOperationsStream } from './use-operations-stream';
 import { replaceDashboardRepository } from './dashboard-cache';
 import { dashboardPollInterval } from './dashboard-polling';
-import { remoteDeleteProgressText } from './remote-operation-progress';
+import { createRemoteProgress, remoteDeleteProgressText } from './remote-operation-progress';
 import { fetchBatchResultMessage } from '../shared/fetch-result';
 import {
   hasLatestReleaseTag,
@@ -993,22 +993,12 @@ function noticeChannel(severity: NoticeSeverity, clears: readonly NoticeSeverity
 const actionWarning = noticeChannel('warning', ['warning']);
 const actionError = noticeChannel('error', ['error']);
 /** 长耗时远端操作的进度；用 progress 消息条而不是阻塞遮罩，操作期间仍能看到仓库内容。 */
-let remoteProgressOwner: NoticeOwner | null = null;
-const remoteOperationProgress = {
-  set value(text: string) {
-    if (text) {
-      // 操作可能跨过抽屉/设置面板切换，必须记住写入时的归属，结束时才能清对地方。
-      remoteProgressOwner = activeNoticeOwner.value;
-      notices.notify('progress', text, remoteProgressOwner);
-      return;
-    }
-    if (!remoteProgressOwner) return;
-    const notice = notices.noticeFor(remoteProgressOwner);
-    // 失败时 error 已经接替了 progress，结束时不能把错误一起 dismiss。
-    if (notice?.severity === 'progress') notices.dismiss(remoteProgressOwner);
-    remoteProgressOwner = null;
-  },
-};
+const remoteOperationProgress = createRemoteProgress({
+  getOwner: () => activeNoticeOwner.value,
+  notify: (severity, text, owner) => notices.notify(severity, text, owner),
+  noticeFor: owner => notices.noticeFor(owner),
+  dismiss: owner => notices.dismiss(owner),
+});
 
 /**
  * 批次跑完的那句结论。
