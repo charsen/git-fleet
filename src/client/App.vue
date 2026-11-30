@@ -3800,6 +3800,7 @@ async function submitAddRemote(repositoryId: string): Promise<void> {
   remoteBusy.value = `${repositoryId}:add`;
   actionError.value = '';
   clearActionMessage();
+  remoteOperationProgress.value = `正在添加远端 ${name}…`;
   try {
     const output = await api.addRepositoryRemote(repositoryId, { name, url });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3808,6 +3809,7 @@ async function submitAddRemote(repositoryId: string): Promise<void> {
     actionError.value = `${repositoryNameById(repositoryId)}：${error instanceof Error ? error.message : '添加远端失败'}`;
   } finally {
     remoteBusy.value = null;
+    remoteOperationProgress.value = '';
   }
 }
 
@@ -3844,6 +3846,7 @@ async function changeRemoteUrl(repositoryId: string, remote: RepositoryRemote): 
   remoteBusy.value = `${repositoryId}:${remote.name}`;
   actionError.value = '';
   clearActionMessage();
+  remoteOperationProgress.value = `正在修改远端地址 ${remote.name}…`;
   try {
     const output = await api.setRepositoryRemoteUrl(repositoryId, { name: remote.name, url });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3851,6 +3854,7 @@ async function changeRemoteUrl(repositoryId: string, remote: RepositoryRemote): 
     actionError.value = `${label}：${error instanceof Error ? error.message : '修改远端地址失败'}`;
   } finally {
     remoteBusy.value = null;
+    remoteOperationProgress.value = '';
   }
 }
 
@@ -3892,6 +3896,7 @@ async function renameRemote(repositoryId: string, remote: RepositoryRemote): Pro
   remoteBusy.value = `${repositoryId}:${remote.name}`;
   actionError.value = '';
   clearActionMessage();
+  remoteOperationProgress.value = `正在重命名远端 ${remote.name}…`;
   try {
     const output = await api.renameRepositoryRemote(repositoryId, { name: remote.name, nextName });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3899,6 +3904,7 @@ async function renameRemote(repositoryId: string, remote: RepositoryRemote): Pro
     actionError.value = `${label}：${error instanceof Error ? error.message : '重命名远端失败'}`;
   } finally {
     remoteBusy.value = null;
+    remoteOperationProgress.value = '';
   }
 }
 
@@ -3925,6 +3931,7 @@ async function removeRemote(repositoryId: string, remote: RepositoryRemote): Pro
   remoteBusy.value = `${repositoryId}:${remote.name}`;
   actionError.value = '';
   clearActionMessage();
+  remoteOperationProgress.value = `正在删除远端 ${remote.name}…`;
   try {
     const output = await api.removeRepositoryRemote(repositoryId, { name: remote.name });
     await afterRemoteMutation(repositoryId, output.result, output.operation.message);
@@ -3932,6 +3939,7 @@ async function removeRemote(repositoryId: string, remote: RepositoryRemote): Pro
     actionError.value = `${label}：${error instanceof Error ? error.message : '删除远端失败'}`;
   } finally {
     remoteBusy.value = null;
+    remoteOperationProgress.value = '';
   }
 }
 
