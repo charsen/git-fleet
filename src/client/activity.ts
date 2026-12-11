@@ -123,3 +123,10 @@ export function activityRetentionNote(days: number, retentionDays: number): stri
 export function commitRefs(commit: ActivityCommitGroupEvent['commits'][number], limit = 2): string[] {
   return [...commit.tags.map((tag) => 'tag: ' + tag), ...commit.branches].slice(0, limit);
 }
+
+/** 批量操作整体状态；单仓操作沿用 `operationStateLabel`。 */
+export function batchStateLabel(state: 'success' | 'failed' | 'partial'): string {
+  if (state === 'success') return '成功';
+  if (state === 'failed') return '失败';
+  return '部分失败';
+}

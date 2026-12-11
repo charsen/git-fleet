@@ -1916,7 +1916,37 @@ export interface ActivityOperationEvent {
   details: string[] | null;
 }
 
-export type ActivityFeedEvent = ActivityCommitGroupEvent | ActivityOperationEvent;
+/** 批量操作里的单个仓库结果；卡片可展开逐仓查看。 */
+export interface ActivityOperationBatchItem {
+  repositoryId: string;
+  repositoryName: string;
+  state: OperationState;
+  message: string;
+  durationMs: number | null;
+  details: string[] | null;
+}
+
+/**
+ * 一次批量操作（同一 batchId 的多条逐仓操作）合成的一张卡。
+ *
+ * 批量推送/拉取/合并会为每个仓库写一条操作记录；逐条展示会让一次动作刷出
+ * 几十张几乎相同的卡。合并后卡片标题带总数，展开仍能看到每个仓库的结果。
+ */
+export interface ActivityOperationBatchEvent {
+  kind: 'operation-batch';
+  /** `batch:<batchId>` */
+  id: string;
+  /** 组内最晚的完成时间 */
+  at: string;
+  type: OperationType;
+  /** 全部成功 / 全部失败 / 部分失败 */
+  state: 'success' | 'failed' | 'partial';
+  repositories: ActivityOperationBatchItem[];
+  successCount: number;
+  failedCount: number;
+}
+
+export type ActivityFeedEvent = ActivityCommitGroupEvent | ActivityOperationEvent | ActivityOperationBatchEvent;
 
 /** 某一天的计数；动态页的日期头与顶部摘要共用。 */
 export interface ActivityDayCounts {

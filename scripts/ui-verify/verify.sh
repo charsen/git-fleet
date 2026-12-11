@@ -142,6 +142,7 @@ fi
 
 print "\n==> 3/4 播种仓库与会话备份"
 GIT_FLEET_PORT="$PORT" zsh "$REPO_ROOT/scripts/doc-screenshots/seed-fixture.sh" "$ROOT"
+GIT_FLEET_PORT="$PORT" node "$REPO_ROOT/scripts/ui-verify/seed-activity-batch.mjs" "$ROOT"
 
 print "\n==> 4/4 跑 UI 断言（$BASE_URL）"
 SHOT_DIR="$ROOT/shots"

@@ -2312,6 +2312,44 @@ await runGroup(
 `,
 );
 
+// 批量操作：夹具里一条 3 仓推送全成功、一条 2 仓合并部分失败。
+const activityBatch = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('.activity-card--batch')].map((card) => ({
+  title: card.querySelector('.activity-line strong')?.textContent.trim() ?? '',
+  state: card.getAttribute('data-state'),
+  pill: card.querySelector('.activity-state-pill')?.textContent.trim() ?? '',
+  repos: [...card.querySelectorAll('.activity-batch-item .activity-repo')].map((node) => node.textContent.trim()),
+})))`));
+await runGroup(
+  '动态页-批量操作',
+  `
+  const batches = ${JSON.stringify(activityBatch)};
+  const push = batches.find((batch) => batch.title.includes('推送'));
+  const merge = batches.find((batch) => batch.title.includes('合并'));
+  add('批量操作合成一张卡', batches.length >= 2, String(batches.length));
+  add('批量推送卡写明仓库数', !!push && push.title.includes('3 个仓库') && push.state === 'success' && push.repos.length === 3, push ? push.title + ' · ' + push.state : 'missing');
+  add('部分失败的批次标出整体状态', !!merge && merge.state === 'partial' && merge.pill === '部分失败', merge ? merge.pill + ' · ' + merge.state : 'missing');
+  add('批量卡逐仓保留仓库名', !!merge && merge.repos.includes('docs-site') && merge.repos.includes('demo-mobile'), merge ? merge.repos.join(',') : 'missing');
+`,
+);
+const batchRepoClick = await ev(`(() => {
+  const button = document.querySelector('.activity-card--batch .activity-repo');
+  if (!button) return false;
+  button.click();
+  return true;
+})()`);
+await sleep(600);
+const batchDrawer = await ev(`!!document.querySelector('.repo-workspace-shell')`);
+await pressEsc();
+await sleep(350);
+const batchDrawerClosed = await ev(`!document.querySelector('.repo-workspace-shell')`);
+await runGroup(
+  '动态页-批量操作-打开仓库',
+  `
+  add('点批量卡里的仓库名能打开抽屉', ${JSON.stringify(batchRepoClick)} && ${JSON.stringify(batchDrawer)}, '${batchDrawer}');
+  add('Esc 关闭批量卡打开的抽屉', ${JSON.stringify(batchDrawerClosed)}, '${batchDrawerClosed}');
+`,
+);
+
 // 搜索：跨提交消息/仓库/作者/操作文案，摘要跟着命中结果走。
 const activitySearch = JSON.parse(await ev(`(async () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

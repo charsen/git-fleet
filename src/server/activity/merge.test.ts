@@ -5,10 +5,12 @@ import {
   decodeActivityCursor,
   filterActivityEvents,
   filterCommitsByAuthor,
+  groupOperationBatches,
   paginateActivity,
   summarizeActivity,
   summarizeActivityEvents,
   type ActivityCommitRaw,
+  type OperationEventWithBatch,
 } from './merge.js';
 import { parseActivityCommits, toOperationEvents } from './service.js';
 
@@ -208,6 +210,21 @@ describe('动态搜索', () => {
     expect(filterActivityEvents(events, 'acme 不存在的词')).toEqual([]);
   });
 
+  it('搜索批量卡时只保留命中的仓库并重算状态', () => {
+    const grouped = groupOperationBatches([
+      { ...operation('a', 10), batchId: 'batch-1', repositoryId: 'acme', repositoryName: 'acme', state: 'success' },
+      { ...operation('b', 20), batchId: 'batch-1', repositoryId: 'beta', repositoryName: 'beta', state: 'failed' },
+    ]);
+    const matched = filterActivityEvents(grouped, 'acme');
+    expect(matched).toHaveLength(1);
+    const batch = matched[0]!;
+    if (batch.kind !== 'operation-batch') throw new Error('类型');
+    expect(batch.repositories.map((item) => item.repositoryId)).toEqual(['acme']);
+    expect(batch).toMatchObject({ state: 'success', successCount: 1, failedCount: 0 });
+    // 命中批次级文案（类型）时保留整批，不能把同批的其它仓库裁掉。
+    expect(filterActivityEvents(grouped, 'push')).toHaveLength(1);
+  });
+
   it('搜索后的摘要只统计命中的事件', () => {
     const matched = filterActivityEvents(events, '推送');
     const summary = summarizeActivityEvents(matched);
@@ -216,5 +233,55 @@ describe('动态搜索', () => {
     const commitOnly = summarizeActivityEvents(filterActivityEvents(events, '登录'));
     // 命中的是整张提交卡：卡里两条提交一起展示，摘要也按两条计。
     expect(commitOnly).toMatchObject({ commits: 2, operations: 0, authors: 1 });
+  });
+});
+
+describe('批量操作聚合', () => {
+  const batched = (id: string, minute: number, batchId: string, overrides: Partial<ActivityOperationEvent> = {}): OperationEventWithBatch => ({
+    ...operation(id, minute),
+    batchId,
+    ...overrides,
+  });
+
+  it('同一批次合成一张卡，保留每个仓库的结果', () => {
+    const grouped = groupOperationBatches([
+      batched('a', 10, 'batch-1', { repositoryId: 'alpha', repositoryName: 'alpha' }),
+      batched('b', 20, 'batch-1', { repositoryId: 'beta', repositoryName: 'beta', at: at(20) }),
+    ]);
+    expect(grouped).toHaveLength(1);
+    const batch = grouped[0]!;
+    if (batch.kind !== 'operation-batch') throw new Error('类型');
+    expect(batch).toMatchObject({ id: 'batch:batch-1', type: 'push', state: 'success', successCount: 2, failedCount: 0, at: at(20) });
+    expect(batch.repositories.map((item) => item.repositoryId)).toEqual(['alpha', 'beta']);
+  });
+
+  it('有成功有失败时标为部分失败', () => {
+    const grouped = groupOperationBatches([
+      batched('a', 10, 'batch-1'),
+      batched('b', 20, 'batch-1', { state: 'failed' }),
+    ]);
+    const batch = grouped[0]!;
+    if (batch.kind !== 'operation-batch') throw new Error('类型');
+    expect(batch).toMatchObject({ state: 'partial', successCount: 1, failedCount: 1 });
+    expect(batch.repositories[1]!.state).toBe('failed');
+  });
+
+  it('只有一个仓库的批次保持普通操作卡，不凭空多一层', () => {
+    const grouped = groupOperationBatches([batched('a', 10, 'batch-1')]);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]!.kind).toBe('operation');
+    expect(grouped[0]).not.toHaveProperty('batchId');
+  });
+
+  it('不同批次各成一张卡', () => {
+    expect(groupOperationBatches([batched('a', 10, 'b1'), batched('b', 20, 'b2')])).toHaveLength(2);
+  });
+
+  it('摘要里一张批量卡算一次操作，仓库按组内并集计', () => {
+    const grouped = groupOperationBatches([
+      batched('a', 10, 'batch-1', { repositoryId: 'alpha' }),
+      batched('b', 20, 'batch-1', { repositoryId: 'beta' }),
+    ]);
+    expect(summarizeActivityEvents(grouped)).toMatchObject({ operations: 1, repositories: 2 });
   });
 });

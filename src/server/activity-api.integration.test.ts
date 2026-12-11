@@ -109,6 +109,8 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     operation({ id: 'fetch-failed', repositoryId: 'beta', repositoryName: 'beta', type: 'fetch', state: 'failed', message: '连接超时', finishedAt: hoursAgo(24).toISOString() }),
     operation({ id: 'commit-op', repositoryId: 'alpha', repositoryName: 'alpha', type: 'commit', state: 'success', finishedAt: hoursAgo(1).toISOString() }),
     operation({ id: 'merge-beta', repositoryId: 'beta', repositoryName: 'beta', type: 'merge', state: 'success', finishedAt: hoursAgo(24 * 5).toISOString() }),
+    operation({ id: 'batch-push-alpha', repositoryId: 'alpha', repositoryName: 'alpha', type: 'push', state: 'success', batchId: 'batch-1', message: '已推送 main', finishedAt: hoursAgo(0.62).toISOString() }),
+    operation({ id: 'batch-push-beta', repositoryId: 'beta', repositoryName: 'beta', type: 'push', state: 'success', batchId: 'batch-1', message: '已推送 dev', finishedAt: hoursAgo(0.55).toISOString() }),
     operation({ id: 'push-old', repositoryId: 'alpha', repositoryName: 'alpha', type: 'push', state: 'success', finishedAt: hoursAgo(24 * 20).toISOString() }),
   ].sort((left, right) => String(left.finishedAt).localeCompare(String(right.finishedAt)));
   const operationsDirectory = path.join(root, 'fleet', '.data', 'operations');
@@ -127,34 +129,40 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(all.statusCode).toBe(200);
     const data = all.json<ActivityFeedData>();
     expect(data.range).toMatchObject({ days: 15 });
-    // 默认包含两个仓库近 15 天的提交（alpha 3 + beta 1）和 3 条操作
-    // （push、失败的 Fetch、beta 的 merge）；旧 push（20 天）在窗口外。
-    expect(data.summary).toMatchObject({ commits: 5, operations: 3, repositories: 2 });
+    // 默认包含两个仓库近 15 天的提交（alpha 3 + beta 1）和 4 条操作事件
+    // （push、批量推送、失败的 Fetch、beta 的 merge）；旧 push（20 天）在窗口外。
+    expect(data.summary).toMatchObject({ commits: 5, operations: 4, repositories: 2 });
     expect(data.sources.commits.unreadable.count).toBe(1);
     expect(data.sources.commits.unreadable.names).toEqual(['missing']);
     const ids = data.events.map((event) => event.id);
     expect(ids[0]).toBe('push-recent');
     expect(ids).toContain('fetch-failed');
     expect(ids).toContain('merge-beta');
+    expect(ids).toContain('batch:batch-1');
     expect(ids).not.toContain('fetch-ok');
     expect(ids).not.toContain('commit-op');
     const group = data.events.find((event) => event.kind === 'commit-group' && event.repositoryId === 'alpha' && event.commits.length > 1);
     expect(group).toBeTruthy();
+    const batch = data.events.find((event) => event.kind === 'operation-batch');
+    expect(batch).toMatchObject({ type: 'push', state: 'success', successCount: 2, failedCount: 0 });
+    expect(batch?.repositories.map((item) => item.repositoryId).sort()).toEqual(['alpha', 'beta']);
 
     const seven = (await get('?range=7')).json<ActivityFeedData>();
     expect(seven.summary.commits).toBe(4); // 十天前那条不在 7 天窗口
-    expect(seven.summary.operations).toBe(3); // push、失败 Fetch、5 天前的 merge 都在窗口
+    expect(seven.summary.operations).toBe(4); // push、批量 push、失败 Fetch、5 天前的 merge 都在窗口
 
     const scope = (await get('?range=30' + selection(['beta']))).json<ActivityFeedData>();
     expect(scope.summary.commits).toBe(1);
-    expect(scope.events.every((event) => event.repositoryId === 'beta')).toBe(true);
+    expect(scope.events.every((event) => event.kind === 'operation-batch'
+      ? event.repositories.every((item) => item.repositoryId === 'beta')
+      : event.repositoryId === 'beta')).toBe(true);
     expect(scope.sources.commits.scanned).toBe(1);
 
     const me = (await get('?author=me')).json<ActivityFeedData>();
     expect(me.summary.commits).toBe(4); // 三个全局身份 + beta 的工作邮箱；outsider 不算
     expect(me.summary.authors).toBe(2);
     // 操作是「我」在本应用里做的，不受作者筛选影响。
-    expect(me.summary.operations).toBe(3);
+    expect(me.summary.operations).toBe(4);
 
     const oldRange = (await get('?range=365')).json<ActivityFeedData>();
     expect(oldRange.summary.commits).toBe(6); // 40 天前的 beta 提交也算进来
@@ -180,7 +188,7 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(searchedAuthor.summary.commits).toBe(1);
     const searchedOperation = (await get('?q=' + encodeURIComponent('推送'))).json<ActivityFeedData>();
     expect(searchedOperation.summary.operations).toBeGreaterThanOrEqual(1);
-    expect(searchedOperation.events.every((event) => event.kind === 'operation')).toBe(true);
+    expect(searchedOperation.events.every((event) => event.kind !== 'commit-group')).toBe(true);
     const noMatch = (await get('?q=' + encodeURIComponent('zzz-no-such-dynamic'))).json<ActivityFeedData>();
     expect(noMatch.events).toEqual([]);
     expect(noMatch.summary).toMatchObject({ commits: 0, operations: 0 });

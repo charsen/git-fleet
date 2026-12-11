@@ -5,6 +5,8 @@ import type {
   ActivityAuthorMode,
   ActivityCommitGroupEvent,
   ActivityFeedData,
+  ActivityOperationBatchEvent,
+  ActivityOperationBatchItem,
   ActivityOperationEvent,
   AnalyticsRepositoryScope,
 } from '../../shared/contracts';
@@ -18,11 +20,13 @@ import {
   activityRetentionNote,
   avatarColor,
   avatarInitials,
+  batchStateLabel,
   commitCountLabel,
   commitRefs,
   groupActivityByDay,
   operationStateLabel,
   operationTitle,
+  operationVerb,
   shortHash,
 } from '../activity';
 import { relativeTime } from '../relative-time';
@@ -80,6 +84,7 @@ const emit = defineEmits<{
 /** 一屏卡片先露 3 条提交，其余展开；长列表也不至于把时间线撑成一条瀑布。 */
 const commitPreview = 3;
 const detailPreview = 2;
+const batchPreview = 3;
 const expanded = ref<Set<string>>(new Set());
 
 const scopeLabel = computed(() => props.repositoryScope === null ? '全部仓库' : '已选 ' + props.repositoryScope.length + ' 个仓库');
@@ -126,6 +131,14 @@ function toggle(id: string): void {
 
 function commitRows(event: ActivityCommitGroupEvent): ActivityCommitGroupEvent['commits'] {
   return expanded.value.has(event.id) ? event.commits : event.commits.slice(0, commitPreview);
+}
+
+function batchRows(event: ActivityOperationBatchEvent): ActivityOperationBatchItem[] {
+  return expanded.value.has(event.id) ? event.repositories : event.repositories.slice(0, batchPreview);
+}
+
+function batchTitle(event: ActivityOperationBatchEvent): string {
+  return '批量' + operationVerb(event.type) + ' · ' + event.repositories.length + ' 个仓库';
 }
 
 function detailRows(event: ActivityOperationEvent): string[] {
@@ -316,6 +329,35 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
                   <button v-if="event.commits.length > commitPreview" class="activity-expand" type="button" @click.stop="toggle(event.id)">
                     {{ expanded.has(event.id) ? '收起' : '展开其余 ' + (event.commits.length - commitPreview) + ' 条' }}
                   </button>
+                </div>
+              </article>
+
+              <article
+                v-else-if="event.kind === 'operation-batch'"
+                class="activity-card activity-card--operation activity-card--batch"
+                :data-state="event.state"
+                :aria-label="batchTitle(event) + '，' + batchStateLabel(event.state)"
+              >
+                <span class="activity-operation-icon" :data-state="event.state" aria-hidden="true"><component :is="operationIcon(event.type)" :size="16" /></span>
+                <div class="activity-card-body">
+                  <header class="activity-card-head">
+                    <span class="activity-line">
+                      <strong>{{ batchTitle(event) }}</strong>
+                      <span class="activity-state-pill" :data-state="event.state">{{ batchStateLabel(event.state) }}</span>
+                    </span>
+                    <time class="activity-time" :datetime="event.at" :title="absoluteTime(event.at)">{{ timeLabel(event.at) }}</time>
+                  </header>
+                  <ul class="activity-batch-list">
+                    <li v-for="item in batchRows(event)" :key="item.repositoryId" class="activity-batch-item">
+                      <button class="activity-repo" type="button" @click.stop="emit('open-repository', item.repositoryId)" :aria-label="'打开仓库 ' + item.repositoryName">{{ item.repositoryName }}</button>
+                      <span class="activity-batch-state" :data-state="item.state">{{ operationStateLabel(item.state) }}</span>
+                      <span class="activity-batch-message">{{ item.message }}</span>
+                    </li>
+                  </ul>
+                  <button v-if="event.repositories.length > batchPreview" class="activity-expand" type="button" @click.stop="toggle(event.id)">
+                    {{ expanded.has(event.id) ? '收起' : '展开其余 ' + (event.repositories.length - batchPreview) + ' 个仓库' }}
+                  </button>
+                  <p class="activity-meta">{{ event.successCount }} 成功<template v-if="event.failedCount > 0"> · {{ event.failedCount }} 失败</template></p>
                 </div>
               </article>
 
@@ -611,6 +653,49 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
   background: var(--color-surface-hover);
 }
 
+.activity-card--batch {
+  cursor: default;
+}
+
+.activity-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-batch-item {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: .928571rem;
+}
+
+.activity-batch-state {
+  flex: none;
+  font-size: .785714rem;
+}
+
+.activity-batch-state[data-state='success'] {
+  color: var(--color-success);
+}
+
+.activity-batch-state[data-state='failed'] {
+  color: var(--color-red);
+}
+
+.activity-batch-message {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .activity-card--operation[data-state='failed'] {
   border-color: color-mix(in srgb, var(--color-red) 45%, var(--color-border-subtle));
 }
@@ -636,6 +721,10 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
 
 .activity-operation-icon[data-state='success'] {
   color: var(--color-success);
+}
+
+.activity-operation-icon[data-state='partial'] {
+  color: var(--color-yellow);
 }
 
 .activity-operation-icon[data-state='failed'] {
@@ -809,6 +898,11 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
 .activity-state-pill[data-state='success'] {
   color: var(--color-success);
   background: color-mix(in srgb, var(--color-success) 12%, transparent);
+}
+
+.activity-state-pill[data-state='partial'] {
+  color: var(--color-yellow);
+  background: color-mix(in srgb, var(--color-yellow) 12%, transparent);
 }
 
 .activity-state-pill[data-state='failed'] {

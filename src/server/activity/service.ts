@@ -2,7 +2,6 @@ import os from 'node:os';
 import type {
   ActivityFeedData,
   ActivityFeedEvent,
-  ActivityOperationEvent,
   OperationRecord,
   RepositoryConfig,
 } from '../../shared/contracts.js';
@@ -21,10 +20,12 @@ import {
   decodeActivityCursor,
   filterActivityEvents,
   filterCommitsByAuthor,
+  groupOperationBatches,
   paginateActivity,
   summarizeActivity,
   summarizeActivityEvents,
   type ActivityCommitRaw,
+  type OperationEventWithBatch,
 } from './merge.js';
 
 /** 同时扫描的仓库数；与热力图同一套取舍：cpu 密集、上限 10。 */
@@ -250,8 +251,8 @@ export function isFeedOperationCandidate(record: OperationRecord): boolean {
 }
 
 /** 把操作记录收敛成动态事件；规则集中在 `isFeedOperationCandidate`。 */
-export function toOperationEvents(records: OperationRecord[], allowed: Set<string> | null): ActivityOperationEvent[] {
-  const events: ActivityOperationEvent[] = [];
+export function toOperationEvents(records: OperationRecord[], allowed: Set<string> | null): OperationEventWithBatch[] {
+  const events: OperationEventWithBatch[] = [];
   for (const record of records) {
     if (allowed !== null && !allowed.has(record.repositoryId)) continue;
     if (!isFeedOperationCandidate(record)) continue;
@@ -268,6 +269,7 @@ export function toOperationEvents(records: OperationRecord[], allowed: Set<strin
       message: record.message,
       durationMs: record.durationMs ?? null,
       details: record.details ?? null,
+      batchId: record.batchId ?? null,
     });
   }
   return events;
@@ -314,7 +316,7 @@ async function buildBase(options: ActivityQuery, window: ActivityWindow): Promis
   // 先按动态口径过滤再计入条数：否则自动 Fetch 的日志会把窗口上限吃光。
   const rawOperations = await readOperationHistorySince(Date.parse(window.startAt), { accept: isFeedOperationCandidate })
     .catch(() => [] as OperationRecord[]);
-  const operations = toOperationEvents(rawOperations, allowedIds);
+  const operations = groupOperationBatches(toOperationEvents(rawOperations, allowedIds));
   const events = buildActivityEvents(commits, operations);
   const summary = summarizeActivity(events, commits);
 

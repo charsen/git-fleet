@@ -5,6 +5,7 @@ import {
   activityDayLabel,
   activityRetentionNote,
   avatarColor,
+  batchStateLabel,
   commitCountLabel,
   commitRefs,
   groupActivityByDay,
@@ -100,5 +101,13 @@ describe('动态头像与来源说明', () => {
   it('范围超过操作日志保留期时给出说明', () => {
     expect(activityRetentionNote(15, 30)).toBeNull();
     expect(activityRetentionNote(90, 30)).toContain('30 天');
+  });
+});
+
+describe('批量操作文案', () => {
+  it('整体状态区分成功/失败/部分失败', () => {
+    expect(batchStateLabel('success')).toBe('成功');
+    expect(batchStateLabel('failed')).toBe('失败');
+    expect(batchStateLabel('partial')).toBe('部分失败');
   });
 });
