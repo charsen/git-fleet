@@ -224,6 +224,7 @@ import ConfigurationTransfer from './components/ConfigurationTransfer.vue';
 import CommitComposer from './components/CommitComposer.vue';
 import CommitHeatmap from './components/CommitHeatmap.vue';
 import ActivityFeed from './components/ActivityFeed.vue';
+import { hasNewActivity } from './activity';
 import type { ActivityAuthorMode, ActivityFeedData, ActivityFeedEvent, AnalyticsRepositoryScope, CloneProgress, ConfigurationAppearance } from '../shared/contracts';
 import {
   defaultActivityRangeDays,
@@ -481,8 +482,10 @@ const activityLoading = ref(false);
 const activityRefreshing = ref(false);
 const activityLoadingMore = ref(false);
 const activityError = ref('');
+const activityHasNew = ref(false);
 let activityRequestSeq = 0;
 let activityLoadedAt = 0;
+let activityPollTimer: number | null = null;
 
 const activityData = computed<ActivityFeedData | null>(() => (
   activitySummary.value && activitySources.value && activityRangeInfo.value
@@ -549,6 +552,7 @@ async function loadActivity(reset: boolean, options: { refresh?: boolean } = {})
   const requestId = ++activityRequestSeq;
   if (reset) {
     activityError.value = '';
+    activityHasNew.value = false;
     // 已有内容时只淡一层并标「更新中」，不把时间线换成骨架；没有内容才显示骨架。
     activityRefreshing.value = activityEvents.value.length > 0;
     activityLoading.value = activityEvents.value.length === 0;
@@ -599,14 +603,61 @@ async function loadActivity(reset: boolean, options: { refresh?: boolean } = {})
 /** 筛选一变就重新取第一页；不在动态页时不发请求，切回来再按需加载。 */
 watch([activityRange, activityRepositoryScope, activityAuthor, activityQuery], () => {
   activityLoadedAt = 0;
+  activityHasNew.value = false;
   if (activityEnabled.value) void loadActivity(true);
 });
 
+/** 顶部有没有新动态：只在页面可见、没有在加载时检查；失败静默，不打扰已有内容。 */
+async function pollActivityForNew(): Promise<void> {
+  if (!activityEnabled.value || document.visibilityState !== 'visible') return;
+  if (activityLoading.value || activityRefreshing.value || activityLoadingMore.value) return;
+  if (!activityData.value) return;
+  const key = JSON.stringify([activityRange.value, activityRepositoryScope.value, activityAuthor.value, activityQuery.value]);
+  try {
+    const data = await api.activity({
+      days: activityRange.value,
+      repositoryIds: activityRepositoryScope.value,
+      author: activityAuthor.value,
+      query: activityQuery.value || null,
+      limit: 1,
+    });
+    if (!activityEnabled.value) return;
+    const currentKey = JSON.stringify([activityRange.value, activityRepositoryScope.value, activityAuthor.value, activityQuery.value]);
+    if (key !== currentKey) return;
+    if (hasNewActivity(activityEvents.value[0]?.id ?? null, data.events[0]?.id ?? null)) activityHasNew.value = true;
+  } catch {
+    // 轮询是锦上添花：失败时保持现有时间线，不弹错误。
+  }
+}
+
+function startActivityPolling(): void {
+  if (activityPollTimer !== null) window.clearInterval(activityPollTimer);
+  activityPollTimer = window.setInterval(() => { void pollActivityForNew(); }, 60_000);
+}
+
+function stopActivityPolling(): void {
+  if (activityPollTimer !== null) window.clearInterval(activityPollTimer);
+  activityPollTimer = null;
+}
+
+async function refreshNewActivity(): Promise<void> {
+  activityHasNew.value = false;
+  await loadActivity(true, { refresh: true });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 watch(activityEnabled, (enabled) => {
-  if (!enabled) return;
+  if (!enabled) {
+    stopActivityPolling();
+    activityHasNew.value = false;
+    return;
+  }
+  startActivityPolling();
   // 三分钟内的数据直接复用；切走再切回来不该每次都重扫几十个仓库。
   if (Date.now() - activityLoadedAt > 180_000) void loadActivity(true);
 });
+
+onBeforeUnmount(stopActivityPolling);
 
 // 真实仓库清单到达后移除已删除/禁用的选择；没有清单时不能清，否则会把本机选择抹掉。
 watch(
@@ -631,10 +682,6 @@ function openActivityRepository(repositoryId: string): void {
     return;
   }
   selectRepository(repository);
-}
-
-function copyActivityHash(hash: string): void {
-  void copyToClipboard(hash, '提交哈希');
 }
 
 const heatmapQuery = useQuery({
@@ -8428,15 +8475,16 @@ onBeforeUnmount(() => {
         :refreshing="activityRefreshing"
         :loading-more="activityLoadingMore"
         :error="activityError"
+        :has-new="activityHasNew"
         @update:range="setActivityRange"
         @update:repository-scope="setActivityRepositoryScope"
         @update:author="setActivityAuthor"
         @update:query="setActivityQuery"
+        @refresh-new="refreshNewActivity"
         :query="activityQueryInput"
         @load-more="loadActivity(false)"
         @retry="loadActivity(true, { refresh: true })"
         @open-repository="openActivityRepository"
-        @copy-hash="copyActivityHash"
       />
     </main>
 

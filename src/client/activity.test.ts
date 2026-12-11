@@ -9,6 +9,7 @@ import {
   commitCountLabel,
   commitRefs,
   groupActivityByDay,
+  hasNewActivity,
   operationStateLabel,
   operationTitle,
   operationVerb,
@@ -109,5 +110,16 @@ describe('批量操作文案', () => {
     expect(batchStateLabel('success')).toBe('成功');
     expect(batchStateLabel('failed')).toBe('失败');
     expect(batchStateLabel('partial')).toBe('部分失败');
+  });
+});
+
+describe('新动态提示', () => {
+  it('第一条 id 变了才算有新动态', () => {
+    expect(hasNewActivity('a', 'b')).toBe(true);
+    expect(hasNewActivity('a', 'a')).toBe(false);
+    expect(hasNewActivity(null, 'a')).toBe(true);
+    expect(hasNewActivity(undefined, 'a')).toBe(true);
+    expect(hasNewActivity('a', null)).toBe(false);
+    expect(hasNewActivity('a', undefined)).toBe(false);
   });
 });

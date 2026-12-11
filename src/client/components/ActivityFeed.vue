@@ -29,6 +29,7 @@ import {
   operationVerb,
   shortHash,
 } from '../activity';
+import { copyText } from '../clipboard';
 import { relativeTime } from '../relative-time';
 import { hasActiveSelectionWithin } from '../click-guard';
 import { formatDuration } from '../presentation';
@@ -36,6 +37,7 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  Check,
   Cloud,
   Copy,
   Download,
@@ -61,6 +63,8 @@ const props = withDefaults(defineProps<{
   author: ActivityAuthorMode;
   /** 搜索词：由 App 防抖后传入，输入框本身用本地文本即时而不用等请求 */
   query: string;
+  /** 顶部是否有比当前列表更新的动态（由 App 轮询发现） */
+  hasNew?: boolean;
   loading: boolean;
   refreshing?: boolean;
   loadingMore?: boolean;
@@ -75,10 +79,10 @@ const emit = defineEmits<{
   'update:repositoryScope': [scope: AnalyticsRepositoryScope];
   'update:author': [author: ActivityAuthorMode];
   'update:query': [value: string];
+  'refresh-new': [];
   'load-more': [];
   'retry': [];
   'open-repository': [repositoryId: string];
-  'copy-hash': [hash: string];
 }>();
 
 /** 一屏卡片先露 3 条提交，其余展开；长列表也不至于把时间线撑成一条瀑布。 */
@@ -86,6 +90,10 @@ const commitPreview = 3;
 const detailPreview = 2;
 const batchPreview = 3;
 const expanded = ref<Set<string>>(new Set());
+const copiedHash = ref<string | null>(null);
+const copyError = ref('');
+const copyErrorHash = ref<string | null>(null);
+let copiedTimer: number | null = null;
 
 const scopeLabel = computed(() => props.repositoryScope === null ? '全部仓库' : '已选 ' + props.repositoryScope.length + ' 个仓库');
 const dayGroups = computed(() => groupActivityByDay(props.data?.events ?? []));
@@ -155,6 +163,23 @@ function daySummary(date: string): string {
   return parts.join(' · ');
 }
 
+/** 复制完整 hash：成功就地变勾 1.4 秒；失败必须说出来，不能假装已复制。 */
+async function copyHash(hash: string): Promise<void> {
+  copyError.value = '';
+  copyErrorHash.value = null;
+  if (!(await copyText(hash))) {
+    copyError.value = '复制失败，请检查剪贴板权限';
+    copyErrorHash.value = hash;
+    return;
+  }
+  copiedHash.value = hash;
+  if (copiedTimer !== null) window.clearTimeout(copiedTimer);
+  copiedTimer = window.setTimeout(() => {
+    copiedTimer = null;
+    copiedHash.value = null;
+  }, 1400);
+}
+
 function onSearchInput(event: Event): void {
   emit('update:query', (event.target as HTMLInputElement).value);
 }
@@ -204,6 +229,10 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
 
 <template>
   <div class="activity-feed" :aria-busy="loading || refreshing || loadingMore ? 'true' : undefined">
+    <button v-if="hasNew" class="activity-new-pill" type="button" aria-label="有新的动态，刷新" @click="emit('refresh-new')">
+      <RefreshCw :size="14" aria-hidden="true" />有新的动态 · 点击刷新
+    </button>
+    <span class="sr-only" role="status">{{ hasNew ? '有新的动态' : '' }}</span>
     <header class="activity-header">
       <div class="activity-heading">
         <h1>动态</h1>
@@ -323,9 +352,17 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
                       <code class="activity-hash" :title="commit.hash">{{ shortHash(commit.hash) }}</code>
                       <span class="activity-subject">{{ commit.subject || '（无提交说明）' }}</span>
                       <span v-for="reference in commitRefs(commit)" :key="reference" class="activity-ref">{{ reference }}</span>
-                      <button class="activity-copy" type="button" :aria-label="'复制提交 ' + shortHash(commit.hash) + ' 的完整哈希'" title="复制完整 hash" @click.stop="emit('copy-hash', commit.hash)"><Copy :size="12" /></button>
+                      <button
+                        class="activity-copy"
+                        :class="{ 'activity-copy--done': copiedHash === commit.hash }"
+                        type="button"
+                        :aria-label="copiedHash === commit.hash ? '已复制提交哈希' : '复制提交 ' + shortHash(commit.hash) + ' 的完整哈希'"
+                        :title="copiedHash === commit.hash ? '已复制' : '复制完整 hash'"
+                        @click.stop="copyHash(commit.hash)"
+                      ><Check v-if="copiedHash === commit.hash" :size="12" /><Copy v-else :size="12" /></button>
                     </li>
                   </ul>
+                  <p v-if="copyError && copyErrorHash && event.commits.some((commit) => commit.hash === copyErrorHash)" class="activity-copy-error" role="status">{{ copyError }}</p>
                   <button v-if="event.commits.length > commitPreview" class="activity-expand" type="button" @click.stop="toggle(event.id)">
                     {{ expanded.has(event.id) ? '收起' : '展开其余 ' + (event.commits.length - commitPreview) + ' 条' }}
                   </button>
@@ -404,6 +441,34 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
 </template>
 
 <style scoped>
+.activity-new-pill {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  color: var(--color-brand-ink);
+  border: 1px solid var(--color-brand);
+  border-radius: var(--radius-pill);
+  background: var(--color-brand);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 45%);
+  cursor: pointer;
+  font-size: .928571rem;
+}
+
+.activity-new-pill:hover {
+  background: var(--color-brand-hover);
+}
+
+.activity-new-pill:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
 .activity-feed {
   max-width: 880px;
   margin: 0 auto;
@@ -846,6 +911,18 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
 .activity-commit:hover .activity-copy,
 .activity-copy:focus-visible {
   opacity: 1;
+}
+
+.activity-copy--done,
+.activity-copy--done:hover {
+  color: var(--color-success);
+  opacity: 1;
+}
+
+.activity-copy-error {
+  margin: 0;
+  color: var(--color-red);
+  font-size: .785714rem;
 }
 
 .activity-copy:hover {

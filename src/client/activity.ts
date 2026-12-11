@@ -130,3 +130,8 @@ export function batchStateLabel(state: 'success' | 'failed' | 'partial'): string
   if (state === 'failed') return '失败';
   return '部分失败';
 }
+
+/** 轮询到的第一条和当前第一条不同，说明顶部有新的动态（不比较数量，避免搜索/翻页误报）。 */
+export function hasNewActivity(currentFirstId: string | null | undefined, fetchedFirstId: string | null | undefined): boolean {
+  return Boolean(fetchedFirstId) && fetchedFirstId !== currentFirstId;
+}
