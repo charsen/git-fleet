@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, useId, watch } from 'vue';
 import { Check, ChevronDown, Search } from 'lucide-vue-next';
 import type { SelectMenuOption } from '../select-options';
+import { resolveWheelScroll } from '../select-wheel';
 
 const props = withDefaults(
   defineProps<{
@@ -327,6 +328,39 @@ function handleScroll(event: Event): void {
   close();
 }
 
+/** 弹层里真正滚动的元素：多选是选项列表，单选就是弹层本身。 */
+function wheelScroller(): HTMLElement | null {
+  const popover = popoverEl.value;
+  if (!popover) return null;
+  return props.multiple ? popover.querySelector<HTMLElement>('.select-menu-multiple-list') : popover;
+}
+
+/**
+ * 滚轮不许「掉到背后的页面」：列表滚到底后浏览器会把剩余滚动链给页面，而页面滚动
+ * 又会按设计关掉下拉，看起来就是「滚两下下拉没了、页面还跑了一截」。这里只放行
+ * 确定不会撞到边界、且指针就在列表上的滚动，其余全部吃掉并就地滚动（见 select-wheel.ts）。
+ */
+function handlePopoverWheel(event: WheelEvent): void {
+  if (!open.value) return;
+  const scroller = wheelScroller();
+  if (!scroller) return;
+  // deltaMode 可能是「行」或「页」，先统一换算成像素再判断边界与贴边位置。
+  const step = event.deltaMode === 1 ? event.deltaY * 16
+    : event.deltaMode === 2 ? event.deltaY * scroller.clientHeight
+      : event.deltaY;
+  const action = resolveWheelScroll({
+    step,
+    scrollTop: scroller.scrollTop,
+    scrollHeight: scroller.scrollHeight,
+    clientHeight: scroller.clientHeight,
+    pointerInsideScroller: event.target instanceof Node && scroller.contains(event.target),
+  });
+  if (action === 'native') return;
+  event.preventDefault();
+  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  scroller.scrollTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + step));
+}
+
 function handleTriggerEscape(event: KeyboardEvent): void {
   if (!open.value) return;
   event.preventDefault();
@@ -368,7 +402,7 @@ onBeforeUnmount(() => {
     </button>
     <small v-if="disabled && disabledReason" class="select-menu-disabled-reason" role="status">{{ disabledReason }}</small>
     <transition name="branch-popover">
-      <div v-if="open" ref="popoverEl" class="select-menu-options" :class="{ 'select-menu-options--searchable': searchable, 'select-menu-options--drop-up': dropUp, 'select-menu-options--multiple': multiple }" :style="popoverMaxHeight === null ? undefined : { maxHeight: `${popoverMaxHeight}px` }" @keydown.esc.stop.prevent="close(true)">
+      <div v-if="open" ref="popoverEl" class="select-menu-options" :class="{ 'select-menu-options--searchable': searchable, 'select-menu-options--drop-up': dropUp, 'select-menu-options--multiple': multiple }" :style="popoverMaxHeight === null ? undefined : { maxHeight: `${popoverMaxHeight}px` }" @wheel="handlePopoverWheel" @keydown.esc.stop.prevent="close(true)">
         <label v-if="searchable" class="select-menu-search">
           <Search :size="14" />
           <input ref="searchEl" v-model="search" :aria-label="searchPlaceholder" :placeholder="searchPlaceholder" autocomplete="off" @keydown="handleSearchKey" />

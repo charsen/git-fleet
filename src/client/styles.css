@@ -1241,7 +1241,7 @@ button:disabled { cursor: not-allowed; opacity: .48; transform: none !important;
 .select-menu-value { min-width: 0; flex: 1; overflow: hidden; color: var(--color-text-strong); font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
 .select-menu-trigger > svg { position: absolute; right: 11px; color: var(--color-text-muted); transition: color 140ms ease, transform 140ms ease; }
 .select-menu-trigger.active > svg { color: var(--color-brand); transform: rotate(180deg); }
-.select-menu-options { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: 280px; max-height: 232px; padding: 5px; overflow: auto; border: 1px solid color-mix(in srgb, var(--color-brand) 30%, var(--color-border)); border-radius: var(--radius-md); background: var(--color-surface-raised); box-shadow: 0 20px 48px rgb(0 0 0 / 48%), inset 0 1px rgb(255 255 255 / 4%); }
+.select-menu-options { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: 280px; max-height: 232px; padding: 5px; overflow: auto; overscroll-behavior: contain; border: 1px solid color-mix(in srgb, var(--color-brand) 30%, var(--color-border)); border-radius: var(--radius-md); background: var(--color-surface-raised); box-shadow: 0 20px 48px rgb(0 0 0 / 48%), inset 0 1px rgb(255 255 255 / 4%); }
 /* 下方放不下时由 SelectMenu 改为向上弹出，避免被滚动容器裁掉。 */
 .select-menu-options--drop-up { top: auto; bottom: calc(100% + 6px); }
 .select-menu-option { width: 100%; min-height: 34px; padding: 6px 9px; display: flex; flex-direction: column; justify-content: center; gap: 2px; color: var(--color-text); border: 0; border-bottom: 1px solid var(--color-border-subtle); border-radius: 0; outline: 0; background: transparent; cursor: pointer; text-align: left; }
@@ -1274,7 +1274,7 @@ button:disabled { cursor: not-allowed; opacity: .48; transform: none !important;
 .select-menu-bulk { flex: none; display: flex; align-items: center; gap: 12px; padding: 5px 9px 10px; color: var(--color-text-muted); font-size: .857143rem; }
 .select-menu-bulk span { margin-right: auto; }
 .select-menu-bulk button { padding: 2px 0; border: 0; background: none; color: var(--color-info); cursor: pointer; font: inherit; }
-.select-menu-multiple-list { position: relative; min-height: 0; overflow: auto; }
+.select-menu-multiple-list { position: relative; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .select-menu-option--multiple { flex-direction: row; align-items: center; justify-content: flex-start; gap: 9px; }
 .select-menu-option--multiple .select-menu-option-text { flex: 1; }
 .select-menu-check { flex: none; width: 15px; height: 15px; display: grid; place-items: center; border: 1px solid var(--color-text-muted); border-radius: var(--radius-xs); color: var(--color-brand-ink); }
