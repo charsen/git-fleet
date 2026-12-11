@@ -442,6 +442,10 @@ const activityRangeStorageKey = 'moo-fleet:activity-range:v1';
 const activityRepositoryStorageKey = 'moo-fleet:activity-repositories:v1';
 const activityAuthorStorageKey = 'moo-fleet:activity-author:v1';
 const activityScopeHydrated = ref(false);
+/** 搜索词不进本地存储：它是临时动作，刷新页面回到完整时间线更符合预期。 */
+const activityQueryInput = ref('');
+const activityQuery = ref('');
+let activityQueryTimer: number | null = null;
 
 function loadActivityRange(): ActivityRangeDays {
   try {
@@ -514,6 +518,21 @@ function setActivityRepositoryScope(scope: AnalyticsRepositoryScope): void {
   }
 }
 
+/** 输入框每次按键都更新文本，250ms 后才触发查询；清空立即生效。 */
+function setActivityQuery(value: string): void {
+  activityQueryInput.value = value;
+  if (activityQueryTimer !== null) window.clearTimeout(activityQueryTimer);
+  if (!value.trim()) {
+    activityQueryTimer = null;
+    activityQuery.value = '';
+    return;
+  }
+  activityQueryTimer = window.setTimeout(() => {
+    activityQueryTimer = null;
+    activityQuery.value = value.trim();
+  }, 250);
+}
+
 function setActivityAuthor(author: ActivityAuthorMode): void {
   if (author === activityAuthor.value) return;
   activityAuthor.value = author;
@@ -541,6 +560,7 @@ async function loadActivity(reset: boolean, options: { refresh?: boolean } = {})
       days: activityRange.value,
       repositoryIds: activityRepositoryScope.value,
       author: activityAuthor.value,
+      query: activityQuery.value || null,
       cursor: reset ? null : activityNextCursor.value,
       limit: 30,
       refresh: options.refresh === true,
@@ -577,7 +597,7 @@ async function loadActivity(reset: boolean, options: { refresh?: boolean } = {})
 }
 
 /** 筛选一变就重新取第一页；不在动态页时不发请求，切回来再按需加载。 */
-watch([activityRange, activityRepositoryScope, activityAuthor], () => {
+watch([activityRange, activityRepositoryScope, activityAuthor, activityQuery], () => {
   activityLoadedAt = 0;
   if (activityEnabled.value) void loadActivity(true);
 });
@@ -8411,6 +8431,8 @@ onBeforeUnmount(() => {
         @update:range="setActivityRange"
         @update:repository-scope="setActivityRepositoryScope"
         @update:author="setActivityAuthor"
+        @update:query="setActivityQuery"
+        :query="activityQueryInput"
         @load-more="loadActivity(false)"
         @retry="loadActivity(true, { refresh: true })"
         @open-repository="openActivityRepository"

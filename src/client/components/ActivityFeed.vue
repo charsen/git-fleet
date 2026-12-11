@@ -42,9 +42,11 @@ import {
   LoaderCircle,
   RefreshCw,
   RotateCcw,
+  Search,
   Tag,
   Undo2,
   Upload,
+  X,
 } from 'lucide-vue-next';
 
 const props = withDefaults(defineProps<{
@@ -53,6 +55,8 @@ const props = withDefaults(defineProps<{
   repositoryOptions: SelectMenuOption[];
   repositoryScope: AnalyticsRepositoryScope;
   author: ActivityAuthorMode;
+  /** 搜索词：由 App 防抖后传入，输入框本身用本地文本即时而不用等请求 */
+  query: string;
   loading: boolean;
   refreshing?: boolean;
   loadingMore?: boolean;
@@ -66,6 +70,7 @@ const emit = defineEmits<{
   'update:range': [days: ActivityRangeDays];
   'update:repositoryScope': [scope: AnalyticsRepositoryScope];
   'update:author': [author: ActivityAuthorMode];
+  'update:query': [value: string];
   'load-more': [];
   'retry': [];
   'open-repository': [repositoryId: string];
@@ -95,12 +100,14 @@ const truncatedText = computed(() => {
 });
 const emptyTitle = computed(() => {
   if (props.repositoryScope !== null && props.repositoryScope.length === 0) return '尚未选择仓库';
+  if (props.query.trim()) return '没有匹配的动态';
   if (props.author === 'me') return '这个身份下没有动态';
   return '这段时间还没有动态';
 });
 const emptyHint = computed(() => {
   if (props.repositoryScope !== null && props.repositoryScope.length === 0) return '从右上角「仓库范围」里选择要看的仓库。';
-  if (props.author === 'me') return '本机全局 git 身份没有匹配的提交；切回「全部作者」看看，或检查 git config user.email。';
+  if (props.query.trim()) return '换个关键词，或点输入框右侧的 × 清空搜索。';
+  if (props.author === 'me') return '本机全局 git 身份和各仓库本地身份都没有匹配的提交；切回「全部作者」看看。';
   return '有新提交，或者在这里做过推送、合并、建分支，就会出现在时间线上。';
 });
 
@@ -133,6 +140,10 @@ function daySummary(date: string): string {
   if (counts.commits > 0) parts.push(counts.commits + ' 次提交');
   if (counts.operations > 0) parts.push(counts.operations + ' 次操作');
   return parts.join(' · ');
+}
+
+function onSearchInput(event: Event): void {
+  emit('update:query', (event.target as HTMLInputElement).value);
 }
 
 function timeLabel(iso: string): string {
@@ -186,6 +197,21 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
         <p>所有仓库的提交和你在本应用里做过的 Git 操作。只读本地副本，不连接远端。</p>
       </div>
       <div class="activity-toolbar">
+        <div class="activity-search">
+          <Search :size="14" aria-hidden="true" />
+          <input
+            :value="query"
+            type="search"
+            maxlength="120"
+            spellcheck="false"
+            placeholder="搜索提交、仓库、作者或操作"
+            aria-label="搜索动态"
+            @input="onSearchInput"
+            @keydown.esc.prevent="emit('update:query', '')"
+          />
+          <button v-if="query" class="activity-search-clear" type="button" aria-label="清空搜索" title="清空搜索" @click="emit('update:query', '')"><X :size="13" /></button>
+        </div>
+        <div class="activity-filters">
         <div class="activity-range" role="group" aria-label="动态时间范围">
           <button
             v-for="option in activityRangeOptions"
@@ -213,6 +239,7 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
         <div class="activity-author" role="group" aria-label="作者筛选">
           <button type="button" :class="{ active: author === 'all' }" :aria-pressed="author === 'all'" @click="emit('update:author', 'all')">全部作者</button>
           <button type="button" :class="{ active: author === 'me' }" :aria-pressed="author === 'me'" @click="emit('update:author', 'me')">只看我</button>
+        </div>
         </div>
       </div>
     </header>
@@ -370,8 +397,70 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
   gap: 10px;
 }
 
+.activity-search {
+  flex: 1 1 260px;
+  min-width: 220px;
+  max-width: 420px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-navigation);
+}
+
+.activity-search:focus-within {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand) 13%, transparent);
+}
+
+.activity-search input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  color: var(--color-text);
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: .928571rem;
+}
+
+.activity-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.activity-search-clear {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-muted);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.activity-search-clear:hover {
+  color: var(--color-text-strong);
+  background: var(--color-track);
+}
+
+.activity-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .activity-range,
 .activity-author {
+
   display: flex;
   gap: 2px;
   padding: 2px;

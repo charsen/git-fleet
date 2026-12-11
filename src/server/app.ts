@@ -537,6 +537,7 @@ export async function buildApp() {
       days: normalizeActivityRangeDays(query.range),
       repositoryScope: query.repositoryIds === undefined ? null : query.repositoryIds,
       author: query.author === 'me' ? 'me' : 'all',
+      query: query.q?.trim() || null,
       cursor: query.cursor ?? null,
       limit: query.limit,
       refresh: query.refresh === true || query.refresh === '1' || query.refresh === 'true',

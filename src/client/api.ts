@@ -856,6 +856,7 @@ export const api = {
     days: ActivityRangeDays;
     repositoryIds: string[] | null;
     author: 'all' | 'me';
+    query?: string | null;
     cursor?: string | null;
     limit?: number;
     refresh?: boolean;
@@ -867,6 +868,7 @@ export const api = {
       limit: String(options.limit ?? 30),
     });
     if (options.repositoryIds !== null) query.set('repositoryIds', JSON.stringify(options.repositoryIds));
+    if (options.query) query.set('q', options.query);
     if (options.cursor) query.set('cursor', options.cursor);
     if (options.refresh) query.set('refresh', '1');
     return request<ActivityFeedData>(`/api/activity?${query}`, { signal: options.signal });

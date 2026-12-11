@@ -2312,6 +2312,36 @@ await runGroup(
 `,
 );
 
+// 搜索：跨提交消息/仓库/作者/操作文案，摘要跟着命中结果走。
+const activitySearch = JSON.parse(await ev(`(async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const input = document.querySelector('.activity-search input');
+  if (!input) return JSON.stringify({ error: '找不到搜索框' });
+  input.value = 'acme';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(900);
+  const repos = [...new Set([...document.querySelectorAll('.activity-repo')].map((node) => node.textContent.trim()))];
+  const stats = document.querySelector('.activity-summary-stats')?.textContent.replace(/\\s+/g, ' ').trim() ?? '';
+  input.value = 'zzz-no-such-dynamic';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(900);
+  const emptyTitle = document.querySelector('.activity-feed-state p')?.textContent.trim() ?? '';
+  const clear = document.querySelector('.activity-search-clear');
+  if (clear) clear.click();
+  await wait(900);
+  return JSON.stringify({ repos, stats, emptyTitle, cleared: document.querySelectorAll('.activity-card').length });
+})()`));
+await runGroup(
+  '动态页-搜索',
+  `
+  const search = ${JSON.stringify(activitySearch)};
+  add('搜索 acme 只留下该仓库的动态', search.repos.length === 1 && search.repos[0] === 'acme-web', search.repos.join(',') || 'none');
+  add('搜索后摘要只统计命中', search.stats.includes('1 个项目'), search.stats);
+  add('无匹配时给空态而不是空白', search.emptyTitle === '没有匹配的动态', search.emptyTitle);
+  add('清空搜索后时间线恢复', search.cleared > 0, String(search.cleared));
+`,
+);
+
 // 时间范围：7 天，窗口起点与 aria-pressed 同步。
 await ev(`document.querySelector('.activity-range button[data-days="7"]').click()`);
 await sleep(900);

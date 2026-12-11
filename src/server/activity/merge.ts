@@ -164,3 +164,50 @@ export function filterCommitsByAuthor(commits: ActivityCommitRaw[], emails: Set<
 }
 
 export type { ActivityCommitGroupEvent };
+
+/** 一条动态参与搜索的文本：提交消息、作者、仓库、操作文案与细节。 */
+function activitySearchText(event: ActivityFeedEvent): string {
+  if (event.kind === 'commit-group') {
+    return [
+      event.repositoryName,
+      event.authorName,
+      event.authorEmail,
+      ...event.commits.flatMap((commit) => [commit.subject, commit.hash, ...commit.branches, ...commit.tags]),
+    ].join('\n').toLocaleLowerCase();
+  }
+  return [event.repositoryName, event.message, event.type, event.state, ...(event.details ?? [])]
+    .join('\n').toLocaleLowerCase();
+}
+
+/** 按空格拆词、全部命中才算匹配；空查询原样返回。 */
+export function filterActivityEvents(events: ActivityFeedEvent[], query: string): ActivityFeedEvent[] {
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return events;
+  return events.filter((event) => {
+    const text = activitySearchText(event);
+    return terms.every((term) => text.includes(term));
+  });
+}
+
+/** 从事件本身重新汇总（搜索后摘要必须跟着筛选结果走）。 */
+export function summarizeActivityEvents(events: ActivityFeedEvent[]): ActivityFeedSummary {
+  const repositories = new Set<string>();
+  const authors = new Set<string>();
+  const days: Record<string, ActivityDayCounts> = {};
+  let commits = 0;
+  let operations = 0;
+  for (const event of events) {
+    repositories.add(event.repositoryId);
+    const date = localIsoDate(new Date(event.at));
+    days[date] ??= { commits: 0, operations: 0 };
+    if (event.kind === 'commit-group') {
+      commits += event.commits.length;
+      authors.add(event.authorName);
+      days[date]!.commits += event.commits.length;
+    } else {
+      operations += 1;
+      days[date]!.operations += 1;
+    }
+  }
+  return { commits, operations, repositories: repositories.size, authors: authors.size, days };
+}

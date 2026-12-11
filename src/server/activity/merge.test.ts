@@ -3,9 +3,11 @@ import type { ActivityOperationEvent, OperationRecord } from '../../shared/contr
 import {
   buildActivityEvents,
   decodeActivityCursor,
+  filterActivityEvents,
   filterCommitsByAuthor,
   paginateActivity,
   summarizeActivity,
+  summarizeActivityEvents,
   type ActivityCommitRaw,
 } from './merge.js';
 import { parseActivityCommits, toOperationEvents } from './service.js';
@@ -183,5 +185,36 @@ describe('操作转动态事件', () => {
     const records = [record({ id: 'push' })];
     expect(toOperationEvents(records, new Set(['beta']))).toEqual([]);
     expect(toOperationEvents(records, new Set(['acme']))).toHaveLength(1);
+  });
+});
+
+describe('动态搜索', () => {
+  const events = buildActivityEvents(
+    [raw(30, { subject: '修复登录跳转' }), raw(20, { subject: 'chore: 升级依赖' })],
+    [operation('op-1', 15, { message: '已推送 main、dev', details: ['main：成功', 'dev：成功'] })],
+  );
+
+  it('按提交消息、作者、仓库和操作文案匹配，不区分大小写', () => {
+    expect(filterActivityEvents(events, '登录').map((event) => event.kind)).toEqual(['commit-group']);
+    expect(filterActivityEvents(events, 'CHORE')).toHaveLength(1);
+    expect(filterActivityEvents(events, 'acme')).toHaveLength(events.length);
+    expect(filterActivityEvents(events, 'push')).toHaveLength(1);
+    expect(filterActivityEvents(events, 'dev：成功')).toHaveLength(1);
+    expect(filterActivityEvents(events, '   ')).toBe(events);
+  });
+
+  it('多个关键词必须全部命中', () => {
+    expect(filterActivityEvents(events, 'acme 登录')).toHaveLength(1);
+    expect(filterActivityEvents(events, 'acme 不存在的词')).toEqual([]);
+  });
+
+  it('搜索后的摘要只统计命中的事件', () => {
+    const matched = filterActivityEvents(events, '推送');
+    const summary = summarizeActivityEvents(matched);
+    expect(summary).toMatchObject({ commits: 0, operations: 1, repositories: 1, authors: 0 });
+    expect(summary.days['2026-12-11']).toEqual({ commits: 0, operations: 1 });
+    const commitOnly = summarizeActivityEvents(filterActivityEvents(events, '登录'));
+    // 命中的是整张提交卡：卡里两条提交一起展示，摘要也按两条计。
+    expect(commitOnly).toMatchObject({ commits: 2, operations: 0, authors: 1 });
   });
 });

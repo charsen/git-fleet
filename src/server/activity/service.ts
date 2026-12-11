@@ -19,9 +19,11 @@ import { operationLogRetentionDaysValue, readOperationHistorySince } from '../op
 import {
   buildActivityEvents,
   decodeActivityCursor,
+  filterActivityEvents,
   filterCommitsByAuthor,
   paginateActivity,
   summarizeActivity,
+  summarizeActivityEvents,
   type ActivityCommitRaw,
 } from './merge.js';
 
@@ -39,6 +41,8 @@ export interface ActivityQuery {
   /** null 为全部启用仓库；空数组为明确的空选择 */
   repositoryScope: string[] | null;
   author: 'all' | 'me';
+  /** 提交消息/作者/仓库/操作文案的搜索词；null 或空串表示不筛 */
+  query: string | null;
   cursor: string | null;
   limit: number;
   refresh: boolean;
@@ -345,12 +349,16 @@ export async function loadActivityFeed(options: ActivityQuery): Promise<Activity
   const base = !options.refresh && fresh ? cached.base : await buildBase(options, window);
   // 手动刷新重建出来的结果也要进缓存：否则紧接着的翻页/切回会拿到刷新前的旧窗口。
   if (!fresh) rememberCache(key, base);
-  const page = paginateActivity(base.events, decodeActivityCursor(options.cursor), options.limit);
+  // 搜索在整窗事件上做，再重新汇总：摘要与日期头必须跟筛选结果一致，
+  // 否则「搜到 3 条」下面却写着 62 次提交。
+  const events = options.query ? filterActivityEvents(base.events, options.query) : base.events;
+  const summary = options.query ? summarizeActivityEvents(events) : base.summary;
+  const page = paginateActivity(events, decodeActivityCursor(options.cursor), options.limit);
   return {
     events: page.events,
     nextCursor: page.nextCursor,
     range: { days: options.days, label: window.label, start: window.start, end: window.end },
-    summary: base.summary,
+    summary,
     sources: base.sources,
   };
 }

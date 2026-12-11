@@ -172,6 +172,19 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(badCursor.events.map((event) => event.id)).toEqual(first.events.map((event) => event.id));
     expect((await get('?repositoryIds=' + encodeURIComponent('{}'))).statusCode).toBe(400);
 
+    // 搜索：匹配提交消息/作者/仓库/操作文案，摘要跟着命中结果走。
+    const searchedCommit = (await get('?q=' + encodeURIComponent('outsider'))).json<ActivityFeedData>();
+    expect(searchedCommit.summary.commits).toBe(1);
+    expect(searchedCommit.events).toHaveLength(1);
+    const searchedAuthor = (await get('?q=' + encodeURIComponent('me-work@example.test'))).json<ActivityFeedData>();
+    expect(searchedAuthor.summary.commits).toBe(1);
+    const searchedOperation = (await get('?q=' + encodeURIComponent('推送'))).json<ActivityFeedData>();
+    expect(searchedOperation.summary.operations).toBeGreaterThanOrEqual(1);
+    expect(searchedOperation.events.every((event) => event.kind === 'operation')).toBe(true);
+    const noMatch = (await get('?q=' + encodeURIComponent('zzz-no-such-dynamic'))).json<ActivityFeedData>();
+    expect(noMatch.events).toEqual([]);
+    expect(noMatch.summary).toMatchObject({ commits: 0, operations: 0 });
+
     // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
     expect((await get('?refresh=1')).statusCode).toBe(200);
   } finally {
