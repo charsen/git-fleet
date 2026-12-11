@@ -2328,6 +2328,26 @@ await runGroup(
 `,
 );
 
+// 最长一档：近一年，确认窗口与查询都接受 365 天。
+await ev(`document.querySelector('.activity-range button[data-days="365"]').click()`);
+await sleep(900);
+const activityYear = JSON.parse(await ev(`JSON.stringify({
+  text: document.querySelector('.activity-summary-range')?.textContent.trim() ?? '',
+  pressed: document.querySelector('.activity-range button[data-days="365"]')?.getAttribute('aria-pressed'),
+  cards: document.querySelectorAll('.activity-card').length,
+})`));
+await runGroup(
+  '动态页-近一年',
+  `
+  const year = ${JSON.stringify(activityYear)};
+  add('切到近一年并回写窗口', year.text.indexOf('近一年') === 0, year.text);
+  add('近一年仍有内容（不白屏）', year.cards > 0, String(year.cards));
+  add('近一年档位标为按下', year.pressed === 'true', String(year.pressed));
+`,
+);
+await ev(`document.querySelector('.activity-range button[data-days="7"]').click()`);
+await sleep(700);
+
 // 仓库范围：只留 acme-web，时间线上不能出现别的仓库。
 await ev(`document.querySelector('.activity-scope .select-menu-trigger').click()`);
 await sleep(400);
@@ -2363,19 +2383,22 @@ await runGroup(
 `,
 );
 
-// 只看我：只断言开关状态，夹具里的身份和本机全局身份不一定一致，数量不可写死。
+// 只看我：包含全局身份和各仓库本地身份。夹具里的作者就是各自仓库的身份，
+// 因此这里只断言开关互斥、且结果只会收窄（不会因为筛选变多）。
+const authorBefore = await ev(`document.querySelectorAll('.activity-card--commit').length`);
 await ev(`[...document.querySelectorAll('.activity-author button')].find((button) => button.textContent.includes('只看我')).click()`);
 await sleep(800);
 const activityAuthor = JSON.parse(await ev(`JSON.stringify({
   pressed: [...document.querySelectorAll('.activity-author button')].map((button) => button.textContent.trim() + '=' + button.getAttribute('aria-pressed')),
-  others: [...document.querySelectorAll('.activity-card--commit .activity-line strong')].map((node) => node.textContent.trim()).filter((name) => name !== 'Me'),
+  after: document.querySelectorAll('.activity-card--commit').length,
 })`));
 await runGroup(
   '动态页-只看我',
   `
   const author = ${JSON.stringify(activityAuthor)};
+  const before = ${JSON.stringify(authorBefore)};
   add('「只看我」是可切换的互斥开关', author.pressed.includes('只看我=true') && author.pressed.includes('全部作者=false'), author.pressed.join(' | '));
-  add('筛选后不再出现别人的提交', author.others.length === 0, author.others.join(',') || 'none');
+  add('「只看我」只会收窄、不会变多', author.after <= before, before + ' → ' + author.after);
 `,
 );
 await ev(`[...document.querySelectorAll('.activity-author button')].find((button) => button.textContent.includes('全部作者')).click()`);

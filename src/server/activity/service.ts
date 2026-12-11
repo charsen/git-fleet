@@ -231,16 +231,26 @@ async function scanRepository(
   };
 }
 
-/** 把操作记录收敛成动态事件：自动 Fetch 与提交本身不算动态（提交会有自己的卡）。 */
+/**
+ * 一条操作是否值得进动态。
+ *
+ * - 提交自己已经有卡，操作记录里的 `commit` 是重复的；
+ * - 批次里的 Fetch 绝大多数是自动 Fetch（后台心跳）：成功是噪音，失败也会在
+ *   断网时每轮每仓刷一条，所以连失败也不进动态。单仓手动 Fetch 只保留失败那次。
+ */
+export function isFeedOperationCandidate(record: OperationRecord): boolean {
+  if (record.state !== 'success' && record.state !== 'failed') return false;
+  if (record.type === 'commit') return false;
+  if (record.type === 'fetch' && (record.state !== 'failed' || record.batchId !== null)) return false;
+  return true;
+}
+
+/** 把操作记录收敛成动态事件；规则集中在 `isFeedOperationCandidate`。 */
 export function toOperationEvents(records: OperationRecord[], allowed: Set<string> | null): ActivityOperationEvent[] {
   const events: ActivityOperationEvent[] = [];
   for (const record of records) {
     if (allowed !== null && !allowed.has(record.repositoryId)) continue;
-    if (record.state !== 'success' && record.state !== 'failed') continue;
-    if (record.type === 'commit') continue;
-    // 自动 Fetch 每十几分钟一轮、每仓一条，进动态会把时间线刷成噪音；
-    // 但失败的 Fetch 值得留下——那是需要用户看一眼的东西。
-    if (record.type === 'fetch' && record.state !== 'failed') continue;
+    if (!isFeedOperationCandidate(record)) continue;
     const at = record.finishedAt ?? record.startedAt;
     if (!at || !Number.isFinite(Date.parse(at))) continue;
     events.push({
@@ -287,16 +297,19 @@ async function buildBase(options: ActivityQuery, window: ActivityWindow): Promis
   }
   let commits = allCommits;
   if (options.author === 'me') {
-    // 「我」以全局 git 身份为准：仓库里配置成别人的检出（共享目录、代跑任务）
-    // 不应该把那个人的提交算进来。全局身份没配时才退回各仓本地身份。
+    // 「我」= 全局身份 + 各仓库里配置的身份。同一个人常按仓库用不同邮箱
+    // （工作/个人、公司/开源），只看全局会把一半提交漏掉；而仓库里配置的身份
+    // 就是这台机器在该仓库里实际使用的身份。操作不受作者筛选影响。
     const emails = new Set<string>();
     if (globalEmail) emails.add(globalEmail.trim().toLowerCase());
-    else for (const scan of scans) for (const email of scan.emails) emails.add(email);
+    for (const scan of scans) for (const email of scan.emails) emails.add(email);
     commits = filterCommitsByAuthor(allCommits, emails);
   }
 
   const allowedIds = new Set(repositories.map((repository) => repository.id));
-  const rawOperations = await readOperationHistorySince(Date.parse(window.startAt)).catch(() => [] as OperationRecord[]);
+  // 先按动态口径过滤再计入条数：否则自动 Fetch 的日志会把窗口上限吃光。
+  const rawOperations = await readOperationHistorySince(Date.parse(window.startAt), { accept: isFeedOperationCandidate })
+    .catch(() => [] as OperationRecord[]);
   const operations = toOperationEvents(rawOperations, allowedIds);
   const events = buildActivityEvents(commits, operations);
   const summary = summarizeActivity(events, commits);

@@ -172,6 +172,7 @@ describe('操作转动态事件', () => {
       record({ id: 'commit', type: 'commit' }),
       record({ id: 'fetch', type: 'fetch' }),
       record({ id: 'fetch-failed', type: 'fetch', state: 'failed', message: '连接超时' }),
+      record({ id: 'fetch-batch-failed', type: 'fetch', state: 'failed', batchId: 'batch-1', message: '自动 Fetch 失败' }),
       record({ id: 'queued', state: 'running' }),
     ], null);
     expect(events.map((event) => event.id)).toEqual(['push', 'fetch-failed']);

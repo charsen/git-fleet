@@ -608,7 +608,21 @@ export function operationLogRetentionDaysValue(): number {
   return operationLogRetentionDays;
 }
 
-export async function readOperationHistorySince(from: number, limit = 5_000): Promise<OperationRecord[]> {
+export interface OperationHistoryRangeOptions {
+  /** 最多返回多少条；默认 5000 */
+  limit?: number;
+  /**
+   * 只保留调用方真正要看的记录，**在计入上限之前过滤**。
+   *
+   * 自动 Fetch 每十几分钟一轮、每仓一条，一天的日志里绝大多数是它。若先按条数
+   * 截断再过滤，30 天的窗口会被最近一两天的 Fetch 挤满，更早的推送/合并整段消失。
+   */
+  accept?: (record: OperationRecord) => boolean;
+}
+
+export async function readOperationHistorySince(from: number, options: OperationHistoryRangeOptions = {}): Promise<OperationRecord[]> {
+  const limit = Math.max(1, Math.trunc(options.limit ?? 5_000));
+  const accept = options.accept;
   const files = await operationLogFiles();
   const collected: OperationRecord[] = [];
   const seen = new Set<string>();
@@ -629,6 +643,7 @@ export async function readOperationHistorySince(from: number, limit = 5_000): Pr
         if (!Number.isFinite(timestamp)) continue;
         if (timestamp < from) return collected;
         if (seen.has(parsed.id)) continue;
+        if (accept && !accept(parsed)) continue;
         seen.add(parsed.id);
         collected.push({ ...parsed, batchId: parsed.batchId ?? null });
       } catch {

@@ -26,6 +26,7 @@ import {
   shortHash,
 } from '../activity';
 import { relativeTime } from '../relative-time';
+import { hasActiveSelectionWithin } from '../click-guard';
 import { formatDuration } from '../presentation';
 import {
   Activity,
@@ -102,6 +103,12 @@ const emptyHint = computed(() => {
   if (props.author === 'me') return '本机全局 git 身份没有匹配的提交；切回「全部作者」看看，或检查 git config user.email。';
   return '有新提交，或者在这里做过推送、合并、建分支，就会出现在时间线上。';
 });
+
+/** 拖选提交标题/哈希后松手也会派发 click：有选区时不要顺带打开仓库。 */
+function openCard(event: MouseEvent, repositoryId: string): void {
+  if (hasActiveSelectionWithin(event.currentTarget as Element | null)) return;
+  emit('open-repository', repositoryId);
+}
 
 function toggle(id: string): void {
   const next = new Set(expanded.value);
@@ -258,7 +265,7 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
                 v-if="event.kind === 'commit-group'"
                 class="activity-card activity-card--commit"
                 :aria-label="event.authorName + ' 在 ' + event.repositoryName + ' 的提交'"
-                @click="emit('open-repository', event.repositoryId)"
+                @click="openCard($event, event.repositoryId)"
               >
                 <span class="activity-avatar" :style="{ background: avatarColor(event.authorEmail || event.authorName) }" aria-hidden="true">{{ avatarInitials(event.authorName) }}</span>
                 <div class="activity-card-body">
@@ -290,7 +297,7 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
                 class="activity-card activity-card--operation"
                 :data-state="event.state"
                 :aria-label="operationTitle(event) + '，' + operationStateLabel(event.state)"
-                @click="emit('open-repository', event.repositoryId)"
+                @click="openCard($event, event.repositoryId)"
               >
                 <span class="activity-operation-icon" :data-state="event.state" aria-hidden="true"><component :is="operationIcon(event.type)" :size="16" /></span>
                 <div class="activity-card-body">

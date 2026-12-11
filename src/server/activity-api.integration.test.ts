@@ -76,12 +76,14 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
   };
 
   const alpha = await makeRepo('alpha', { name: 'Me', email: 'me@example.test' });
-  const beta = await makeRepo('beta', { name: 'Other', email: 'other@example.test' });
+  // 同一个人的第二个身份：按仓库配置不同邮箱时，「只看我」也要认。
+  const beta = await makeRepo('beta', { name: 'Me (work)', email: 'me-work@example.test' });
   await commitAt(alpha, 'alpha recent', hoursAgo(1));
   await commitAt(alpha, 'alpha grouped', hoursAgo(2));
   await commitAt(alpha, 'alpha ten days', hoursAgo(24 * 10));
-  await commitAt(beta, 'beta three days', hoursAgo(24 * 3), { name: 'Other', email: 'other@example.test' });
-  await commitAt(beta, 'beta forty days', hoursAgo(24 * 40), { name: 'Other', email: 'other@example.test' });
+  await commitAt(alpha, 'alpha outsider', hoursAgo(12), { name: 'Outsider', email: 'outsider@example.test' });
+  await commitAt(beta, 'beta three days', hoursAgo(24 * 3), { name: 'Me (work)', email: 'me-work@example.test' });
+  await commitAt(beta, 'beta forty days', hoursAgo(24 * 40), { name: 'Me (work)', email: 'me-work@example.test' });
 
   // 空仓库不算坏仓库；目录不存在才算读不到。
   const empty = await makeRepo('empty', { name: 'Me', email: 'me@example.test' });
@@ -127,7 +129,7 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(data.range).toMatchObject({ days: 15 });
     // 默认包含两个仓库近 15 天的提交（alpha 3 + beta 1）和 3 条操作
     // （push、失败的 Fetch、beta 的 merge）；旧 push（20 天）在窗口外。
-    expect(data.summary).toMatchObject({ commits: 4, operations: 3, repositories: 2 });
+    expect(data.summary).toMatchObject({ commits: 5, operations: 3, repositories: 2 });
     expect(data.sources.commits.unreadable.count).toBe(1);
     expect(data.sources.commits.unreadable.names).toEqual(['missing']);
     const ids = data.events.map((event) => event.id);
@@ -140,7 +142,7 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(group).toBeTruthy();
 
     const seven = (await get('?range=7')).json<ActivityFeedData>();
-    expect(seven.summary.commits).toBe(3); // 十天前那条不在 7 天窗口
+    expect(seven.summary.commits).toBe(4); // 十天前那条不在 7 天窗口
     expect(seven.summary.operations).toBe(3); // push、失败 Fetch、5 天前的 merge 都在窗口
 
     const scope = (await get('?range=30' + selection(['beta']))).json<ActivityFeedData>();
@@ -149,13 +151,13 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(scope.sources.commits.scanned).toBe(1);
 
     const me = (await get('?author=me')).json<ActivityFeedData>();
-    expect(me.summary.commits).toBe(3); // beta 的提交都来自 other
-    expect(me.summary.authors).toBe(1);
+    expect(me.summary.commits).toBe(4); // 三个全局身份 + beta 的工作邮箱；outsider 不算
+    expect(me.summary.authors).toBe(2);
     // 操作是「我」在本应用里做的，不受作者筛选影响。
     expect(me.summary.operations).toBe(3);
 
     const oldRange = (await get('?range=365')).json<ActivityFeedData>();
-    expect(oldRange.summary.commits).toBe(5); // 40 天前的 beta 提交也算进来
+    expect(oldRange.summary.commits).toBe(6); // 40 天前的 beta 提交也算进来
 
     // 分页：按游标逐页取，不重不漏，最后返回空页。
     const first = (await get('?limit=2')).json<ActivityFeedData>();

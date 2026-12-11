@@ -54,6 +54,38 @@ describe('operation history pagination', () => {
   });
 });
 
+describe('operation history range', () => {
+  it('accept 过滤发生在限制条数之前，自动 Fetch 挤不掉更早的用户操作', async () => {
+    const directory = path.join(temporaryHome, '.data', 'operations');
+    await mkdir(directory, { recursive: true });
+    const records = [];
+    // 先写两条较早的 push，再用 8 条更新的 fetch 盖住它们：先截断再过滤会只剩 fetch。
+    for (const [index, type] of ['push', 'push', 'fetch', 'fetch', 'fetch', 'fetch', 'fetch', 'fetch', 'fetch', 'fetch'].entries()) {
+      records.push({
+        id: 'op-' + index,
+        batchId: type === 'fetch' ? 'batch-1' : null,
+        repositoryId: 'repo',
+        repositoryName: 'repo',
+        type,
+        state: 'success',
+        startedAt: '2026-11-21T0' + index + ':00:00.000Z',
+        finishedAt: '2026-11-21T0' + index + ':00:01.000Z',
+        durationMs: 1000,
+        message: type,
+      });
+    }
+    await writeFile(path.join(directory, 'operations-2026-11-21.jsonl'), records.map((record) => JSON.stringify(record)).join('\n') + '\n');
+    const from = Date.parse('2026-11-20T00:00:00.000Z');
+    const newest = await service.readOperationHistorySince(from, { limit: 2 });
+    expect(newest.map((record) => record.type)).toEqual(['fetch', 'fetch']);
+    const actions = await service.readOperationHistorySince(from, {
+      limit: 2,
+      accept: (record) => record.type !== 'fetch',
+    });
+    expect(actions.map((record) => record.id)).toEqual(['op-1', 'op-0']);
+  });
+});
+
 describe('batch operation queue', () => {
   it('invalidates a dashboard scan that started before an audited Git operation completed', async () => {
     const dashboard = await import('../dashboard/service.js');
