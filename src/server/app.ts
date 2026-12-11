@@ -25,6 +25,7 @@ import { createUniqueRootId } from '../shared/root-identity.js';
 import { mergePausedErrorCode } from '../shared/contracts.js';
 import {
   addRepositorySchema,
+  activityQuerySchema,
   analyticsQuerySchema,
   addRootSchema,
   applyStashSchema,
@@ -184,6 +185,8 @@ import {
   withRepositoryLock,
 } from './operations/service.js';
 import { aggregateCommitHeatmap } from './analytics/heatmap.js';
+import { loadActivityFeed } from './activity/service.js';
+import { normalizeActivityRangeDays } from '../shared/activity-range.js';
 import { appendRepositoryConfig } from './repositories/service.js';
 import { compareRepositoryActivity, compareRepositoryPinning } from '../shared/repository-pinning.js';
 import { fetchResultMessage } from '../shared/fetch-result.js';
@@ -524,6 +527,20 @@ export async function buildApp() {
   app.get('/api/analytics/heatmap', async (request) => {
     const options = analyticsQuerySchema.parse(request.query);
     return aggregateCommitHeatmap(await loadRepositories(), options);
+  });
+
+  // 全局动态：提交 + 本应用的 Git 操作，只读本地数据，不连远端。
+  // 范围/仓库/作者都是「看一眼的视角」：参数非法时回落到默认，不报 400。
+  app.get('/api/activity', async (request) => {
+    const query = activityQuerySchema.parse(request.query);
+    return loadActivityFeed({
+      days: normalizeActivityRangeDays(query.range),
+      repositoryScope: query.repositoryIds === undefined ? null : query.repositoryIds,
+      author: query.author === 'me' ? 'me' : 'all',
+      cursor: query.cursor ?? null,
+      limit: query.limit,
+      refresh: query.refresh === true || query.refresh === '1' || query.refresh === 'true',
+    });
   });
 
   app.get('/api/settings/profile', loadProfile);

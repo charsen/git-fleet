@@ -19,6 +19,30 @@ export const analyticsQuerySchema = z.object({
 });
 
 /**
+ * 动态页查询。
+ *
+ * `repositoryIds` 同时接受 JSON（客户端）与逗号串（手写调试）：两者都指向
+ * 「明确选中的仓库」，解析失败就当作没传，不要让一个只读页因为参数格式白屏。
+ */
+export const activityQuerySchema = z.object({
+  range: z.unknown().optional(),
+  repositoryIds: z.preprocess((value) => {
+    if (typeof value !== 'string') return value;
+    const text = value.trim();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text.split(',').map((entry) => entry.trim()).filter(Boolean);
+    }
+  }, z.union([z.array(z.string().min(1).max(200)).max(10_000), z.null()]).optional()),
+  author: z.unknown().optional(),
+  cursor: z.string().min(1).max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  refresh: z.unknown().optional(),
+});
+
+/**
  * 深色主题取值。
  *
  * 旧版只有 `moon` 一个主题，它已被五套深色主题取代；这里把历史配置里的

@@ -596,6 +596,49 @@ export async function readOperationHistory(options: { before?: string; limit?: n
   };
 }
 
+/**
+ * 读某个时刻之后的全部已完成操作，给「动态」页用。
+ *
+ * 与 `readOperationHistory` 的区别：那里按条数翻页、从最新往前读；动态页要的是
+ * 一个时间窗口里的**全部**动作，条数只是安全上限。日志按天分片、片内按完成顺序
+ * 追加，所以从最新分片倒着读、一旦遇到早于 `from` 的记录就收工即可。
+ */
+/** 操作日志实际保留天数（受 GIT_FLEET_OPERATION_LOG_RETENTION_DAYS 影响），动态页用它说明来源。 */
+export function operationLogRetentionDaysValue(): number {
+  return operationLogRetentionDays;
+}
+
+export async function readOperationHistorySince(from: number, limit = 5_000): Promise<OperationRecord[]> {
+  const files = await operationLogFiles();
+  const collected: OperationRecord[] = [];
+  const seen = new Set<string>();
+  for (let fileIndex = files.length - 1; fileIndex >= 0 && collected.length < limit; fileIndex -= 1) {
+    const logPath = path.join(operationLogDirectory, files[fileIndex]!.name);
+    let contents: string;
+    try {
+      contents = await readFile(logPath, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    const lines = contents.split('\n').filter(Boolean);
+    for (let lineIndex = lines.length - 1; lineIndex >= 0 && collected.length < limit; lineIndex -= 1) {
+      try {
+        const parsed = JSON.parse(lines[lineIndex]!) as OperationRecord;
+        const timestamp = Date.parse(parsed.finishedAt ?? parsed.startedAt ?? '');
+        if (!Number.isFinite(timestamp)) continue;
+        if (timestamp < from) return collected;
+        if (seen.has(parsed.id)) continue;
+        seen.add(parsed.id);
+        collected.push({ ...parsed, batchId: parsed.batchId ?? null });
+      } catch {
+        // 单行损坏不影响其余历史。
+      }
+    }
+  }
+  return collected;
+}
+
 export function listBatches(): BatchRecord[] {
   return recentBatches;
 }

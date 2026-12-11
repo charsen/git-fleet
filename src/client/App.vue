@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
+  Activity,
   AlertTriangle,
   Archive,
   ArchiveRestore,
@@ -222,7 +223,14 @@ import UpdateDownloadControl from './components/UpdateDownloadControl.vue';
 import ConfigurationTransfer from './components/ConfigurationTransfer.vue';
 import CommitComposer from './components/CommitComposer.vue';
 import CommitHeatmap from './components/CommitHeatmap.vue';
-import type { AnalyticsRepositoryScope, CloneProgress, ConfigurationAppearance } from '../shared/contracts';
+import ActivityFeed from './components/ActivityFeed.vue';
+import type { ActivityAuthorMode, ActivityFeedData, ActivityFeedEvent, AnalyticsRepositoryScope, CloneProgress, ConfigurationAppearance } from '../shared/contracts';
+import {
+  defaultActivityRangeDays,
+  normalizeActivityRangeDays,
+  readStoredActivityRange,
+  type ActivityRangeDays,
+} from '../shared/activity-range';
 import { normalizeAnalyticsRepositoryScope, readStoredAnalyticsRepositoryScope, sameAnalyticsRepositoryScope } from '../shared/analytics-scope';
 import { useCommitComposer } from './use-commit-composer';
 import { useRepositoryDiff } from './use-repository-diff';
@@ -235,7 +243,7 @@ import { createLatestSave } from './latest-save';
 
 const queryClient = useQueryClient();
 type SessionRelayHandle = { syncSessions: () => void; focusSearch: () => void; focusList: () => void; refresh: () => void };
-const activeWorkspace = ref<'repositories' | 'sessions' | 'analytics'>('repositories');
+const activeWorkspace = ref<'repositories' | 'sessions' | 'activity' | 'analytics'>('repositories');
 const sessionRelay = ref<SessionRelayHandle | null>(null);
 const sessionSyncBusy = ref(false);
 const sessionWaitingCount = ref(0);
@@ -421,6 +429,192 @@ function setAnalyticsMetric(metric: RankingMetric): void {
   } catch {
     // 浏览器存储不可用时按当前会话生效
   }
+}
+
+/**
+ * 动态页的三个筛选：时间范围、仓库范围、作者。
+ *
+ * 和数据分析一样属于「看一眼的视角」，只存本机，不写进 profile、不跨设备同步。
+ * 动态的数据不挂在 react-query 上：它要按游标逐页往同一个列表里追加，
+ * 手动管请求序号比给无限查询拼缓存键更直接，也能在换筛选时保留上一份内容。
+ */
+const activityRangeStorageKey = 'moo-fleet:activity-range:v1';
+const activityRepositoryStorageKey = 'moo-fleet:activity-repositories:v1';
+const activityAuthorStorageKey = 'moo-fleet:activity-author:v1';
+const activityScopeHydrated = ref(false);
+
+function loadActivityRange(): ActivityRangeDays {
+  try {
+    return readStoredActivityRange(localStorage.getItem(activityRangeStorageKey));
+  } catch {
+    return defaultActivityRangeDays;
+  }
+}
+
+const activityRange = ref<ActivityRangeDays>(loadActivityRange());
+const activityRepositoryScope = ref<AnalyticsRepositoryScope>((() => {
+  try {
+    return readStoredAnalyticsRepositoryScope(localStorage.getItem(activityRepositoryStorageKey));
+  } catch {
+    return null;
+  }
+})());
+const activityAuthor = ref<ActivityAuthorMode>((() => {
+  try {
+    return localStorage.getItem(activityAuthorStorageKey) === 'me' ? 'me' : 'all';
+  } catch {
+    return 'all';
+  }
+})());
+
+const activityEnabled = computed(() => activeWorkspace.value === 'activity');
+const activityEvents = ref<ActivityFeedEvent[]>([]);
+const activitySummary = ref<ActivityFeedData['summary'] | null>(null);
+const activitySources = ref<ActivityFeedData['sources'] | null>(null);
+const activityRangeInfo = ref<ActivityFeedData['range'] | null>(null);
+const activityNextCursor = ref<string | null>(null);
+const activityLoading = ref(false);
+const activityRefreshing = ref(false);
+const activityLoadingMore = ref(false);
+const activityError = ref('');
+let activityRequestSeq = 0;
+let activityLoadedAt = 0;
+
+const activityData = computed<ActivityFeedData | null>(() => (
+  activitySummary.value && activitySources.value && activityRangeInfo.value
+    ? {
+        events: activityEvents.value,
+        nextCursor: activityNextCursor.value,
+        range: activityRangeInfo.value,
+        summary: activitySummary.value,
+        sources: activitySources.value,
+      }
+    : null
+));
+/** 顶栏刷新按钮的忙态：首屏加载与手动刷新都算，翻页不算（否则按钮闪一下）。 */
+const activityRefreshBusy = computed(() => activityLoading.value || activityRefreshing.value);
+
+function setActivityRange(days: ActivityRangeDays): void {
+  const next = normalizeActivityRangeDays(days);
+  if (next === activityRange.value) return;
+  activityRange.value = next;
+  try {
+    localStorage.setItem(activityRangeStorageKey, JSON.stringify(next));
+  } catch {
+    // 浏览器存储不可用时按当前会话生效
+  }
+}
+
+function setActivityRepositoryScope(scope: AnalyticsRepositoryScope): void {
+  activityRepositoryScope.value = normalizeAnalyticsRepositoryScope(scope);
+  try {
+    localStorage.setItem(activityRepositoryStorageKey, JSON.stringify(activityRepositoryScope.value));
+  } catch {
+    // 同上
+  }
+}
+
+function setActivityAuthor(author: ActivityAuthorMode): void {
+  if (author === activityAuthor.value) return;
+  activityAuthor.value = author;
+  try {
+    localStorage.setItem(activityAuthorStorageKey, author);
+  } catch {
+    // 同上
+  }
+}
+
+async function loadActivity(reset: boolean, options: { refresh?: boolean } = {}): Promise<void> {
+  if (!activityEnabled.value) return;
+  if (!reset && (activityNextCursor.value === null || activityLoadingMore.value || activityLoading.value || activityRefreshing.value)) return;
+  const requestId = ++activityRequestSeq;
+  if (reset) {
+    activityError.value = '';
+    // 已有内容时只淡一层并标「更新中」，不把时间线换成骨架；没有内容才显示骨架。
+    activityRefreshing.value = activityEvents.value.length > 0;
+    activityLoading.value = activityEvents.value.length === 0;
+  } else {
+    activityLoadingMore.value = true;
+  }
+  try {
+    const data = await api.activity({
+      days: activityRange.value,
+      repositoryIds: activityRepositoryScope.value,
+      author: activityAuthor.value,
+      cursor: reset ? null : activityNextCursor.value,
+      limit: 30,
+      refresh: options.refresh === true,
+    });
+    if (requestId !== activityRequestSeq) return;
+    if (reset) {
+      activityEvents.value = data.events;
+      activityNextCursor.value = data.nextCursor;
+      activityLoadedAt = Date.now();
+    } else {
+      // 翻页期间可能有新动态进入窗口：按 id 去重，避免同一张卡出现两次。
+      const seen = new Set(activityEvents.value.map((event) => event.id));
+      activityEvents.value = [...activityEvents.value, ...data.events.filter((event) => !seen.has(event.id))];
+      activityNextCursor.value = data.nextCursor;
+    }
+    activitySummary.value = data.summary;
+    activitySources.value = data.sources;
+    activityRangeInfo.value = data.range;
+  } catch (error) {
+    if (requestId !== activityRequestSeq) return;
+    activityError.value = error instanceof Error && error.message ? error.message : '请稍后重试';
+    if (reset && activityEvents.value.length === 0) {
+      activitySummary.value = null;
+      activitySources.value = null;
+      activityRangeInfo.value = null;
+    }
+  } finally {
+    if (requestId === activityRequestSeq) {
+      activityLoading.value = false;
+      activityRefreshing.value = false;
+      activityLoadingMore.value = false;
+    }
+  }
+}
+
+/** 筛选一变就重新取第一页；不在动态页时不发请求，切回来再按需加载。 */
+watch([activityRange, activityRepositoryScope, activityAuthor], () => {
+  activityLoadedAt = 0;
+  if (activityEnabled.value) void loadActivity(true);
+});
+
+watch(activityEnabled, (enabled) => {
+  if (!enabled) return;
+  // 三分钟内的数据直接复用；切走再切回来不该每次都重扫几十个仓库。
+  if (Date.now() - activityLoadedAt > 180_000) void loadActivity(true);
+});
+
+// 真实仓库清单到达后移除已删除/禁用的选择；没有清单时不能清，否则会把本机选择抹掉。
+watch(
+  () => query.data.value,
+  (dashboard) => {
+    if (!dashboard || activityScopeHydrated.value) return;
+    activityScopeHydrated.value = true;
+    if (activityRepositoryScope.value === null) return;
+    const available = new Set(
+      dashboard.repositories.filter((repository) => repository.config.enabled).map((repository) => repository.config.id),
+    );
+    const next = activityRepositoryScope.value.filter((id) => available.has(id));
+    if (next.length !== activityRepositoryScope.value.length) setActivityRepositoryScope(next);
+  },
+  { immediate: true },
+);
+
+function openActivityRepository(repositoryId: string): void {
+  const repository = query.data.value?.repositories.find((entry) => entry.config.id === repositoryId);
+  if (!repository) {
+    actionError.value = '这个仓库已不在仓库列表里，请先刷新仓库舰队';
+    return;
+  }
+  selectRepository(repository);
+}
+
+function copyActivityHash(hash: string): void {
+  void copyToClipboard(hash, '提交哈希');
 }
 
 const heatmapQuery = useQuery({
@@ -2283,20 +2477,26 @@ const shortcutHelpRows = computed<Array<{ label: string; chords: string[][] }>>(
         { label: '关闭抽屉或弹窗', chords: [['Esc']] },
         { label: '显示本帮助', chords: [['?']] },
       ]
-    : [
-        { label: '搜索当前页面', chords: [['⌘ / Ctrl', 'K']] },
-        { label: '后退 / 前进阅读位置', chords: [['Alt / ⌥', '← / →']] },
-        { label: '编写提交信息', chords: [['⌘ / Ctrl', '⇧ C']] },
-        { label: '丢弃当前文件本地改动', chords: [['⌘ / Ctrl', '⇧ ⌫']] },
-        { label: '在提交区提交', chords: [['⌘ / Ctrl', '↵']] },
-        { label: '刷新当前页面', chords: [['R']] },
-        { label: '打开操作记录', chords: [['H']] },
-        { label: '在仓库行之间移动焦点', chords: [['J', 'K'], ['↑', '↓']] },
-        { label: '从搜索框进入仓库列表', chords: [['↓']] },
-        { label: '打开所选仓库详情', chords: [['Enter']] },
-        { label: '关闭抽屉或弹窗', chords: [['Esc'], ['⌘ / Ctrl', '[']] },
-        { label: '显示本帮助', chords: [['?']] },
-      ]
+    : activeWorkspace.value === 'activity'
+      ? [
+          { label: '刷新动态', chords: [['R']] },
+          { label: '关闭抽屉或弹窗', chords: [['Esc']] },
+          { label: '显示本帮助', chords: [['?']] },
+        ]
+      : [
+          { label: '搜索当前页面', chords: [['⌘ / Ctrl', 'K']] },
+          { label: '后退 / 前进阅读位置', chords: [['Alt / ⌥', '← / →']] },
+          { label: '编写提交信息', chords: [['⌘ / Ctrl', '⇧ C']] },
+          { label: '丢弃当前文件本地改动', chords: [['⌘ / Ctrl', '⇧ ⌫']] },
+          { label: '在提交区提交', chords: [['⌘ / Ctrl', '↵']] },
+          { label: '刷新当前页面', chords: [['R']] },
+          { label: '打开操作记录', chords: [['H']] },
+          { label: '在仓库行之间移动焦点', chords: [['J', 'K'], ['↑', '↓']] },
+          { label: '从搜索框进入仓库列表', chords: [['↓']] },
+          { label: '打开所选仓库详情', chords: [['Enter']] },
+          { label: '关闭抽屉或弹窗', chords: [['Esc'], ['⌘ / Ctrl', '[']] },
+          { label: '显示本帮助', chords: [['?']] },
+        ]
 ));
 /** 有焦点层打开时，被遮住的后台内容对读屏和脚本都不应再可达；画布自身保持可交互。 */
 const appBackgroundInert = computed(() => activeFocusLayers.value.length > 0);
@@ -2563,6 +2763,11 @@ async function focusActiveList(): Promise<void> {
     sessionRelay.value?.focusList();
     return;
   }
+  if (activeWorkspace.value === 'activity') {
+    await nextTick();
+    document.getElementById('activity-panel')?.focus();
+    return;
+  }
   if (activeWorkspace.value === 'analytics') {
     await nextTick();
     document.getElementById('analytics-panel')?.focus();
@@ -2713,7 +2918,7 @@ function closeDrawers(): void {
   }
 }
 
-function switchWorkspace(workspace: 'repositories' | 'sessions' | 'analytics'): void {
+function switchWorkspace(workspace: 'repositories' | 'sessions' | 'activity' | 'analytics'): void {
   if (activeWorkspace.value === workspace) return;
   closeDrawers();
   shortcutHelpOpen.value = false;
@@ -3131,6 +3336,7 @@ function handleGlobalShortcut(event: KeyboardEvent): void {
     closeDrawers();
     // 快捷键要落在当前工作区上：会话页有它自己的搜索框。
     if (activeWorkspace.value === 'sessions') sessionRelay.value?.focusSearch();
+    else if (activeWorkspace.value === 'activity') document.getElementById('activity-panel')?.focus();
     else requestAnimationFrame(() => searchInput.value?.focus());
     return;
   }
@@ -3426,6 +3632,10 @@ async function refresh(): Promise<void> {
 async function refreshActiveWorkspace(): Promise<void> {
   if (activeWorkspace.value === 'sessions') {
     sessionRelay.value?.syncSessions();
+    return;
+  }
+  if (activeWorkspace.value === 'activity') {
+    await loadActivity(true, { refresh: true });
     return;
   }
   if (activeWorkspace.value === 'analytics') {
@@ -7705,7 +7915,7 @@ onBeforeUnmount(() => {
   <div class="app-shell">
     <div class="ambient ambient-one" />
     <div class="ambient ambient-two" />
-    <a class="skip-link" :inert="appBackgroundInert" :href="activeWorkspace === 'sessions' ? '#session-list' : activeWorkspace === 'analytics' ? '#analytics-panel' : '#repository-list'" @click.prevent="focusActiveList">{{ activeWorkspace === 'sessions' ? '跳到会话列表' : activeWorkspace === 'analytics' ? '跳到分析面板' : '跳到仓库列表' }}</a>
+    <a class="skip-link" :inert="appBackgroundInert" :href="activeWorkspace === 'sessions' ? '#session-list' : activeWorkspace === 'activity' ? '#activity-panel' : activeWorkspace === 'analytics' ? '#analytics-panel' : '#repository-list'" @click.prevent="focusActiveList">{{ activeWorkspace === 'sessions' ? '跳到会话列表' : activeWorkspace === 'activity' ? '跳到动态' : activeWorkspace === 'analytics' ? '跳到分析面板' : '跳到仓库列表' }}</a>
 
     <header class="topbar" :inert="appBackgroundInert">
       <div class="brand-lockup">
@@ -7723,6 +7933,7 @@ onBeforeUnmount(() => {
         <nav class="workspace-switcher" aria-label="Moo Fleet 工作区">
           <button :class="{ active: activeWorkspace === 'repositories' }" :aria-current="activeWorkspace === 'repositories' ? 'page' : undefined" @click="switchWorkspace('repositories')"><FolderGit2 :size="14" />仓库舰队<span v-if="hasUnreadNotice('workspace:repositories')" class="unread-dot" aria-hidden="true" /></button>
           <button :class="{ active: activeWorkspace === 'sessions' }" :aria-current="activeWorkspace === 'sessions' ? 'page' : undefined" @click="switchWorkspace('sessions')"><MessagesSquare :size="14" />AI会话</button>
+          <button :class="{ active: activeWorkspace === 'activity' }" :aria-current="activeWorkspace === 'activity' ? 'page' : undefined" @click="switchWorkspace('activity')"><Activity :size="14" />动态</button>
           <button :class="{ active: activeWorkspace === 'analytics' }" :aria-current="activeWorkspace === 'analytics' ? 'page' : undefined" @click="switchWorkspace('analytics')"><BarChart3 :size="14" />数据分析</button>
         </nav>
       </div>
@@ -7762,15 +7973,16 @@ onBeforeUnmount(() => {
              触发的补扫与 15 秒自动扫描，掺进来按钮每次都会自己灰掉转圈。（2026-11-20 修复） -->
         <button
           class="icon-button topbar-refresh"
-          :title="activeWorkspace === 'sessions' ? (sessionWaitingCount > 0 ? `同步 ${sessionWaitingCount} 条待备份会话` : '同步全部 Claude 和 Codex 会话') : activeWorkspace === 'analytics' ? '刷新分析数据' : '刷新仓库状态'"
-          :aria-label="activeWorkspace === 'sessions' ? (sessionWaitingCount > 0 ? `同步 ${sessionWaitingCount} 条待备份会话` : '同步全部 Claude 和 Codex 会话') : activeWorkspace === 'analytics' ? '刷新分析数据' : '刷新仓库状态'"
-          :aria-busy="activeWorkspace === 'sessions' ? sessionSyncBusy : activeWorkspace === 'analytics' ? analyticsRefreshBusy : dashboardRefreshBusy"
-          :disabled="activeWorkspace === 'sessions' ? sessionSyncBusy : activeWorkspace === 'analytics' ? analyticsRefreshBusy : dashboardRefreshBusy"
-          :aria-disabled="activeWorkspace === 'sessions' ? sessionSyncBusy : activeWorkspace === 'analytics' ? analyticsRefreshBusy : dashboardRefreshBusy"
+          :title="activeWorkspace === 'sessions' ? (sessionWaitingCount > 0 ? `同步 ${sessionWaitingCount} 条待备份会话` : '同步全部 Claude 和 Codex 会话') : activeWorkspace === 'activity' ? '刷新动态' : activeWorkspace === 'analytics' ? '刷新分析数据' : '刷新仓库状态'"
+          :aria-label="activeWorkspace === 'sessions' ? (sessionWaitingCount > 0 ? `同步 ${sessionWaitingCount} 条待备份会话` : '同步全部 Claude 和 Codex 会话') : activeWorkspace === 'activity' ? '刷新动态' : activeWorkspace === 'analytics' ? '刷新分析数据' : '刷新仓库状态'"
+          :aria-busy="activeWorkspace === 'sessions' ? sessionSyncBusy : activeWorkspace === 'activity' ? activityRefreshBusy : activeWorkspace === 'analytics' ? analyticsRefreshBusy : dashboardRefreshBusy"
+          :disabled="activeWorkspace === 'sessions' ? sessionSyncBusy : activeWorkspace === 'activity' ? activityRefreshBusy : activeWorkspace === 'analytics' ? analyticsRefreshBusy : dashboardRefreshBusy"
+          :aria-disabled="activeWorkspace === 'sessions' ? sessionSyncBusy : activeWorkspace === 'activity' ? activityRefreshBusy : activeWorkspace === 'analytics' ? analyticsRefreshBusy : dashboardRefreshBusy"
           @click="refreshActiveWorkspace"
         >
           <LoaderCircle v-if="activeWorkspace === 'sessions' && sessionSyncBusy" :size="17" class="spinning" />
           <Cloud v-else-if="activeWorkspace === 'sessions'" :size="17" />
+          <LoaderCircle v-else-if="activeWorkspace === 'activity' && activityRefreshBusy" :size="17" class="spinning" />
           <LoaderCircle v-else-if="activeWorkspace === 'analytics' && analyticsRefreshBusy" :size="17" class="spinning" />
           <RefreshCw v-else :size="17" :class="{ spinning: dashboardRefreshBusy }" />
           <span v-if="activeWorkspace === 'sessions' && sessionWaitingCount > 0" class="topbar-badge" aria-hidden="true">{{ sessionWaitingCount }}</span>
@@ -8184,6 +8396,27 @@ onBeforeUnmount(() => {
         @sync-summary="sessionWaitingCount = $event"
       />
     </KeepAlive>
+
+    <main v-if="activeWorkspace === 'activity'" id="activity-panel" class="workspace activity-workspace" tabindex="-1" :inert="appBackgroundInert">
+      <ActivityFeed
+        :data="activityData"
+        :range="activityRange"
+        :repository-options="analyticsRepositoryOptions"
+        :repository-scope="activityRepositoryScope"
+        :author="activityAuthor"
+        :loading="activityLoading"
+        :refreshing="activityRefreshing"
+        :loading-more="activityLoadingMore"
+        :error="activityError"
+        @update:range="setActivityRange"
+        @update:repository-scope="setActivityRepositoryScope"
+        @update:author="setActivityAuthor"
+        @load-more="loadActivity(false)"
+        @retry="loadActivity(true, { refresh: true })"
+        @open-repository="openActivityRepository"
+        @copy-hash="copyActivityHash"
+      />
+    </main>
 
     <main v-if="activeWorkspace === 'analytics'" id="analytics-panel" class="workspace analytics-workspace" tabindex="-1" :inert="appBackgroundInert">
       <CommitHeatmap

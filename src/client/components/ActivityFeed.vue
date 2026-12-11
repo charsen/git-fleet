@@ -1,0 +1,795 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { Component } from 'vue';
+import type {
+  ActivityAuthorMode,
+  ActivityCommitGroupEvent,
+  ActivityFeedData,
+  ActivityOperationEvent,
+  AnalyticsRepositoryScope,
+} from '../../shared/contracts';
+import type { SelectMenuOption } from '../select-options';
+import SelectMenu from './SelectMenu.vue';
+import {
+  activityRangeOptions,
+  type ActivityRangeDays,
+} from '../../shared/activity-range';
+import {
+  activityRetentionNote,
+  avatarColor,
+  avatarInitials,
+  commitCountLabel,
+  commitRefs,
+  groupActivityByDay,
+  operationStateLabel,
+  operationTitle,
+  shortHash,
+} from '../activity';
+import { relativeTime } from '../relative-time';
+import { formatDuration } from '../presentation';
+import {
+  Activity,
+  AlertTriangle,
+  Archive,
+  Cloud,
+  Copy,
+  Download,
+  GitBranch,
+  GitCommit,
+  GitMerge,
+  Link2,
+  LoaderCircle,
+  RefreshCw,
+  RotateCcw,
+  Tag,
+  Undo2,
+  Upload,
+} from 'lucide-vue-next';
+
+const props = withDefaults(defineProps<{
+  data: ActivityFeedData | null;
+  range: ActivityRangeDays;
+  repositoryOptions: SelectMenuOption[];
+  repositoryScope: AnalyticsRepositoryScope;
+  author: ActivityAuthorMode;
+  loading: boolean;
+  refreshing?: boolean;
+  loadingMore?: boolean;
+  error: string | null;
+}>(), {
+  refreshing: false,
+  loadingMore: false,
+});
+
+const emit = defineEmits<{
+  'update:range': [days: ActivityRangeDays];
+  'update:repositoryScope': [scope: AnalyticsRepositoryScope];
+  'update:author': [author: ActivityAuthorMode];
+  'load-more': [];
+  'retry': [];
+  'open-repository': [repositoryId: string];
+  'copy-hash': [hash: string];
+}>();
+
+/** 一屏卡片先露 3 条提交，其余展开；长列表也不至于把时间线撑成一条瀑布。 */
+const commitPreview = 3;
+const detailPreview = 2;
+const expanded = ref<Set<string>>(new Set());
+
+const scopeLabel = computed(() => props.repositoryScope === null ? '全部仓库' : '已选 ' + props.repositoryScope.length + ' 个仓库');
+const dayGroups = computed(() => groupActivityByDay(props.data?.events ?? []));
+const retentionNote = computed(() => {
+  const retention = props.data?.sources.operations.retentionDays ?? 30;
+  return activityRetentionNote(props.range, retention);
+});
+const unreadableText = computed(() => {
+  const unreadable = props.data?.sources.commits.unreadable;
+  if (!unreadable || unreadable.count === 0) return '';
+  const names = unreadable.names.join('、') + (unreadable.count > unreadable.names.length ? ' 等' : '');
+  return unreadable.count + ' 个仓库读不到：' + names + (unreadable.reason ? '（' + unreadable.reason + '）' : '');
+});
+const truncatedText = computed(() => {
+  const truncated = props.data?.sources.commits.truncated ?? 0;
+  return truncated > 0 ? truncated + ' 个仓库的提交超过上限，只显示了最近 2000 条。' : '';
+});
+const emptyTitle = computed(() => {
+  if (props.repositoryScope !== null && props.repositoryScope.length === 0) return '尚未选择仓库';
+  if (props.author === 'me') return '这个身份下没有动态';
+  return '这段时间还没有动态';
+});
+const emptyHint = computed(() => {
+  if (props.repositoryScope !== null && props.repositoryScope.length === 0) return '从右上角「仓库范围」里选择要看的仓库。';
+  if (props.author === 'me') return '本机全局 git 身份没有匹配的提交；切回「全部作者」看看，或检查 git config user.email。';
+  return '有新提交，或者在这里做过推送、合并、建分支，就会出现在时间线上。';
+});
+
+function toggle(id: string): void {
+  const next = new Set(expanded.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expanded.value = next;
+}
+
+function commitRows(event: ActivityCommitGroupEvent): ActivityCommitGroupEvent['commits'] {
+  return expanded.value.has(event.id) ? event.commits : event.commits.slice(0, commitPreview);
+}
+
+function detailRows(event: ActivityOperationEvent): string[] {
+  const details = event.details ?? [];
+  return expanded.value.has(event.id) ? details : details.slice(0, detailPreview);
+}
+
+function daySummary(date: string): string {
+  const counts = props.data?.summary.days[date];
+  if (!counts) return '';
+  const parts: string[] = [];
+  if (counts.commits > 0) parts.push(counts.commits + ' 次提交');
+  if (counts.operations > 0) parts.push(counts.operations + ' 次操作');
+  return parts.join(' · ');
+}
+
+function timeLabel(iso: string): string {
+  return relativeTime(iso, { longAgo: 'date' });
+}
+
+function absoluteTime(iso: string): string {
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '时间未知';
+}
+
+function durationLabel(event: ActivityOperationEvent): string {
+  // 失败与否由标题旁的状态胶囊表达；这里只补时长，别再重复一个「失败」。
+  if (event.durationMs !== null) return formatDuration(event.durationMs);
+  return event.state === 'success' ? '已完成' : operationStateLabel(event.state);
+}
+
+const operationIcons: Record<string, Component> = {
+  merge: GitMerge,
+  'merge-branches': GitMerge,
+  pull: Download,
+  'pull-branches': Download,
+  push: Upload,
+  'push-branches': Upload,
+  fetch: RefreshCw,
+  sync: RefreshCw,
+  stash: Archive,
+  'switch-branch': GitBranch,
+  branch: GitBranch,
+  'set-upstream': Link2,
+  conflict: AlertTriangle,
+  tag: Tag,
+  'remote-protocol': Cloud,
+  remote: Cloud,
+  'undo-commit': Undo2,
+  revert: RotateCcw,
+  'cherry-pick': GitCommit,
+  commit: GitCommit,
+};
+
+function operationIcon(type: ActivityOperationEvent['type']): Component {
+  return operationIcons[type] ?? Activity;
+}
+</script>
+
+<template>
+  <div class="activity-feed" :aria-busy="loading || refreshing || loadingMore ? 'true' : undefined">
+    <header class="activity-header">
+      <div class="activity-heading">
+        <h1>动态</h1>
+        <p>所有仓库的提交和你在本应用里做过的 Git 操作。只读本地副本，不连接远端。</p>
+      </div>
+      <div class="activity-toolbar">
+        <div class="activity-range" role="group" aria-label="动态时间范围">
+          <button
+            v-for="option in activityRangeOptions"
+            :key="option.days"
+            type="button"
+            :class="{ active: option.days === range }"
+            :aria-pressed="option.days === range"
+            :title="option.label"
+            :data-days="option.days"
+            @click="emit('update:range', option.days)"
+          >{{ option.short }}</button>
+        </div>
+        <SelectMenu
+          class="select-menu--compact activity-scope"
+          :options="repositoryOptions"
+          :multiple-values="repositoryScope"
+          aria-label="仓库范围"
+          multiple
+          searchable
+          search-placeholder="搜索仓库名称、分组或路径"
+          @update:multiple-values="scope => emit('update:repositoryScope', scope === null ? null : scope.map(String))"
+        >
+          <template #trigger-label>仓库范围 · {{ scopeLabel }}</template>
+        </SelectMenu>
+        <div class="activity-author" role="group" aria-label="作者筛选">
+          <button type="button" :class="{ active: author === 'all' }" :aria-pressed="author === 'all'" @click="emit('update:author', 'all')">全部作者</button>
+          <button type="button" :class="{ active: author === 'me' }" :aria-pressed="author === 'me'" @click="emit('update:author', 'me')">只看我</button>
+        </div>
+      </div>
+    </header>
+
+    <div v-if="loading && !data" class="activity-skeleton">
+      <span class="activity-skeleton-summary" />
+      <span v-for="index in 5" :key="index" class="activity-skeleton-card" />
+      <p class="sr-only" role="status">正在读取动态…</p>
+    </div>
+
+    <div v-else-if="error && !data" class="activity-feed-state" role="alert">
+      <AlertTriangle :size="40" />
+      <p>动态加载失败</p>
+      <span>{{ error }}</span>
+      <button class="secondary-button" type="button" @click="emit('retry')">重新加载</button>
+    </div>
+
+    <div v-else-if="!data || data.events.length === 0" class="activity-feed-state">
+      <Activity :size="40" />
+      <p>{{ emptyTitle }}</p>
+      <span>{{ emptyHint }}</span>
+      <button class="secondary-button" type="button" @click="emit('retry')">刷新</button>
+    </div>
+
+    <template v-else>
+      <section class="activity-summary" aria-label="动态摘要">
+        <div class="activity-summary-stats">
+          <span><strong>{{ data.summary.commits }}</strong> 次提交</span>
+          <span><strong>{{ data.summary.operations }}</strong> 次操作</span>
+          <span><strong>{{ data.summary.repositories }}</strong> 个项目</span>
+          <span><strong>{{ data.summary.authors }}</strong> 位作者</span>
+        </div>
+        <p class="activity-summary-range">{{ data.range.label }} · {{ data.range.start }} ~ {{ data.range.end }}<template v-if="refreshing"> · 更新中…</template></p>
+      </section>
+
+      <p v-if="retentionNote" class="activity-note">{{ retentionNote }}</p>
+      <p v-if="unreadableText" class="activity-note">{{ unreadableText }}</p>
+      <p v-if="truncatedText" class="activity-note">{{ truncatedText }}</p>
+      <p v-if="error" class="activity-note activity-note--stale" role="status">{{ error }}——下面仍是上一次的内容</p>
+
+      <ol class="activity-timeline" :class="{ 'activity-timeline--refreshing': refreshing }">
+        <li v-for="group in dayGroups" :key="group.date" class="activity-day">
+          <h2 class="activity-day-heading">
+            <span>{{ group.label }}</span>
+            <span v-if="daySummary(group.date)" class="activity-day-meta">{{ daySummary(group.date) }}</span>
+          </h2>
+          <ol class="activity-cards">
+            <li v-for="event in group.events" :key="event.id" class="activity-item">
+              <article
+                v-if="event.kind === 'commit-group'"
+                class="activity-card activity-card--commit"
+                :aria-label="event.authorName + ' 在 ' + event.repositoryName + ' 的提交'"
+                @click="emit('open-repository', event.repositoryId)"
+              >
+                <span class="activity-avatar" :style="{ background: avatarColor(event.authorEmail || event.authorName) }" aria-hidden="true">{{ avatarInitials(event.authorName) }}</span>
+                <div class="activity-card-body">
+                  <header class="activity-card-head">
+                    <span class="activity-line">
+                      <strong>{{ event.authorName }}</strong>
+                      <span class="activity-in">在</span>
+                      <button class="activity-repo" type="button" @click.stop="emit('open-repository', event.repositoryId)" :aria-label="'打开仓库 ' + event.repositoryName">{{ event.repositoryName }}</button>
+                      <span>{{ commitCountLabel(event.commits.length) }}</span>
+                    </span>
+                    <time class="activity-time" :datetime="event.at" :title="absoluteTime(event.at)">{{ timeLabel(event.at) }}</time>
+                  </header>
+                  <ul class="activity-commits">
+                    <li v-for="commit in commitRows(event)" :key="commit.hash" class="activity-commit">
+                      <code class="activity-hash" :title="commit.hash">{{ shortHash(commit.hash) }}</code>
+                      <span class="activity-subject">{{ commit.subject || '（无提交说明）' }}</span>
+                      <span v-for="reference in commitRefs(commit)" :key="reference" class="activity-ref">{{ reference }}</span>
+                      <button class="activity-copy" type="button" :aria-label="'复制提交 ' + shortHash(commit.hash) + ' 的完整哈希'" title="复制完整 hash" @click.stop="emit('copy-hash', commit.hash)"><Copy :size="12" /></button>
+                    </li>
+                  </ul>
+                  <button v-if="event.commits.length > commitPreview" class="activity-expand" type="button" @click.stop="toggle(event.id)">
+                    {{ expanded.has(event.id) ? '收起' : '展开其余 ' + (event.commits.length - commitPreview) + ' 条' }}
+                  </button>
+                </div>
+              </article>
+
+              <article
+                v-else
+                class="activity-card activity-card--operation"
+                :data-state="event.state"
+                :aria-label="operationTitle(event) + '，' + operationStateLabel(event.state)"
+                @click="emit('open-repository', event.repositoryId)"
+              >
+                <span class="activity-operation-icon" :data-state="event.state" aria-hidden="true"><component :is="operationIcon(event.type)" :size="16" /></span>
+                <div class="activity-card-body">
+                  <header class="activity-card-head">
+                    <span class="activity-line">
+                      <strong>{{ operationTitle(event) }}</strong>
+                      <span class="activity-state-pill" :data-state="event.state">{{ operationStateLabel(event.state) }}</span>
+                    </span>
+                    <time class="activity-time" :datetime="event.at" :title="absoluteTime(event.at)">{{ timeLabel(event.at) }}</time>
+                  </header>
+                  <p class="activity-message">{{ event.message }}</p>
+                  <ul v-if="event.details && event.details.length > 0" class="activity-details">
+                    <li v-for="detail in detailRows(event)" :key="detail">{{ detail }}</li>
+                  </ul>
+                  <button v-if="event.details && event.details.length > detailPreview" class="activity-expand" type="button" @click.stop="toggle(event.id)">
+                    {{ expanded.has(event.id) ? '收起' : '展开其余 ' + (event.details.length - detailPreview) + ' 条' }}
+                  </button>
+                  <p class="activity-meta">{{ durationLabel(event) }}</p>
+                </div>
+              </article>
+            </li>
+          </ol>
+        </li>
+      </ol>
+
+      <div class="activity-more">
+        <button v-if="data.nextCursor" class="secondary-button" type="button" :disabled="loadingMore" @click="emit('load-more')">
+          <LoaderCircle v-if="loadingMore" :size="14" class="spinning" />
+          {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
+        <p v-else class="activity-end">没有更多了 · 已显示 {{ data.events.length }} 条</p>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.activity-feed {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 6px 0 44px;
+}
+
+.activity-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.activity-heading h1 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 1.35rem;
+  font-weight: 500;
+  letter-spacing: -.02em;
+}
+
+.activity-heading p {
+  margin: 5px 0 0;
+  color: var(--color-text-muted);
+  font-size: .928571rem;
+  line-height: 1.5;
+}
+
+.activity-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-range,
+.activity-author {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--color-track);
+}
+
+.activity-range button,
+.activity-author button {
+  min-height: 30px;
+  padding: 0 9px;
+  color: var(--color-text-muted);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  font-size: .857143rem;
+  white-space: nowrap;
+}
+
+.activity-range button:hover,
+.activity-author button:hover {
+  color: var(--color-text);
+}
+
+.activity-range button.active,
+.activity-author button.active {
+  color: var(--color-text-strong);
+  background: var(--color-surface-hover);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.activity-range button:focus-visible,
+.activity-author button:focus-visible,
+.activity-repo:focus-visible,
+.activity-copy:focus-visible,
+.activity-expand:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 1px;
+}
+
+.activity-scope {
+  min-width: 220px;
+}
+
+.activity-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 20px;
+  margin-bottom: 6px;
+  padding: 12px 15px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-brand) 4%, var(--color-surface));
+}
+
+.activity-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--color-text-muted);
+  font-size: .928571rem;
+}
+
+.activity-summary-stats strong {
+  color: var(--color-text-strong);
+  font-size: 1.142857rem;
+  font-weight: 500;
+}
+
+.activity-summary-range {
+  margin: 0;
+  color: var(--color-text-muted);
+  font: .785714rem var(--code-font-family, 'JetBrains Mono', monospace);
+}
+
+.activity-note {
+  margin: 8px 0 0;
+  color: var(--color-text-muted);
+  font-size: .857143rem;
+  line-height: 1.5;
+}
+
+.activity-note--stale {
+  color: var(--color-yellow);
+}
+
+.activity-timeline {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  transition: opacity 140ms ease;
+}
+
+.activity-timeline--refreshing {
+  opacity: .6;
+}
+
+.activity-day + .activity-day {
+  margin-top: 18px;
+}
+
+.activity-day-heading {
+  position: sticky;
+  z-index: 2;
+  top: var(--topbar-height);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 8px 2px;
+  color: var(--color-text-strong);
+  background: var(--color-canvas);
+  font-size: .928571rem;
+  font-weight: 500;
+}
+
+.activity-day-meta {
+  color: var(--color-text-muted);
+  font-size: .785714rem;
+  font-weight: 400;
+}
+
+.activity-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-card {
+  display: flex;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.activity-card:hover {
+  border-color: var(--color-border);
+  background: var(--color-surface-hover);
+}
+
+.activity-card--operation[data-state='failed'] {
+  border-color: color-mix(in srgb, var(--color-red) 45%, var(--color-border-subtle));
+}
+
+.activity-avatar,
+.activity-operation-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  font-size: .857143rem;
+  font-weight: 600;
+}
+
+.activity-operation-icon {
+  border-radius: 8px;
+  background: var(--color-track);
+  color: var(--color-text-muted);
+}
+
+.activity-operation-icon[data-state='success'] {
+  color: var(--color-success);
+}
+
+.activity-operation-icon[data-state='failed'] {
+  color: var(--color-red);
+}
+
+.activity-card-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.activity-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.activity-line {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--color-text-muted);
+  font-size: .928571rem;
+  line-height: 1.5;
+}
+
+.activity-line strong {
+  color: var(--color-text-strong);
+  font-weight: 500;
+}
+
+.activity-in {
+  color: var(--color-text-muted);
+}
+
+.activity-repo {
+  padding: 0;
+  color: var(--color-brand);
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-brand) 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.activity-repo:hover {
+  color: var(--color-brand-hover);
+}
+
+.activity-time {
+  flex: none;
+  color: var(--color-text-muted);
+  font: .785714rem var(--code-font-family, 'JetBrains Mono', monospace);
+  white-space: nowrap;
+}
+
+.activity-commits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-commit {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.activity-hash {
+  flex: none;
+  color: var(--color-info);
+  font: .785714rem var(--code-font-family, 'JetBrains Mono', monospace);
+}
+
+.activity-subject {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: .928571rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-ref {
+  flex: none;
+  padding: 1px 6px;
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xs);
+  font-size: .785714rem;
+}
+
+.activity-copy {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-muted);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.activity-commit:hover .activity-copy,
+.activity-copy:focus-visible {
+  opacity: 1;
+}
+
+.activity-copy:hover {
+  color: var(--color-text-strong);
+  background: var(--color-track);
+}
+
+.activity-expand {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--color-info);
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: .857143rem;
+}
+
+.activity-expand:hover {
+  color: var(--color-info-hover);
+}
+
+.activity-message {
+  margin: 0;
+  color: var(--color-text);
+  font-size: .928571rem;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.activity-details {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--color-text-muted);
+  font-size: .857143rem;
+  line-height: 1.6;
+}
+
+.activity-meta {
+  margin: 0;
+  color: var(--color-text-muted);
+  font: .785714rem var(--code-font-family, 'JetBrains Mono', monospace);
+}
+
+.activity-state-pill {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-size: .785714rem;
+}
+
+.activity-state-pill[data-state='success'] {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 12%, transparent);
+}
+
+.activity-state-pill[data-state='failed'] {
+  color: var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 12%, transparent);
+}
+
+.activity-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
+.activity-end {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: .857143rem;
+}
+
+.activity-feed-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 64px 20px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.activity-feed-state p {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 1.071429rem;
+}
+
+.activity-feed-state span {
+  max-width: 520px;
+  font-size: .928571rem;
+  line-height: 1.6;
+}
+
+.activity-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.activity-skeleton-summary,
+.activity-skeleton-card {
+  display: block;
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, var(--color-surface) 25%, var(--color-surface-hover) 50%, var(--color-surface) 75%);
+  background-size: 240% 100%;
+  animation: activity-shimmer 1.6s linear infinite;
+}
+
+.activity-skeleton-summary {
+  height: 56px;
+}
+
+.activity-skeleton-card {
+  height: 96px;
+}
+
+@keyframes activity-shimmer {
+  to { background-position: -240% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-skeleton-summary,
+  .activity-skeleton-card {
+    animation: none;
+  }
+
+  .activity-timeline {
+    transition: none;
+  }
+}
+</style>

@@ -16,6 +16,7 @@ import type {
   BranchesSnapshot,
   BranchComparison,
   BranchDeletionPreview,
+  ActivityFeedData,
   CommitHeatmapData,
   ConflictPreview,
   OperationRecord,
@@ -92,6 +93,7 @@ import type {
 } from '../shared/contracts';
 import type { RemoteProtocol } from '../shared/remote-url';
 import type { AnalyticsRange } from '../shared/report-window';
+import type { ActivityRangeDays } from '../shared/activity-range';
 import type { SessionProvider } from '../shared/sessions';
 import type {
   BackupStatus,
@@ -849,5 +851,24 @@ export const api = {
     // 首屏只等提交数：代码量没缓存时由服务端后台算，这里拿回 volumePending
     if (options.deferVolume) query.set('deferVolume', '1');
     return request<CommitHeatmapData>(`/api/analytics/heatmap?${query}`);
+  },
+  activity: (options: {
+    days: ActivityRangeDays;
+    repositoryIds: string[] | null;
+    author: 'all' | 'me';
+    cursor?: string | null;
+    limit?: number;
+    refresh?: boolean;
+    signal?: AbortSignal;
+  }) => {
+    const query = new URLSearchParams({
+      range: String(options.days),
+      author: options.author,
+      limit: String(options.limit ?? 30),
+    });
+    if (options.repositoryIds !== null) query.set('repositoryIds', JSON.stringify(options.repositoryIds));
+    if (options.cursor) query.set('cursor', options.cursor);
+    if (options.refresh) query.set('refresh', '1');
+    return request<ActivityFeedData>(`/api/activity?${query}`, { signal: options.signal });
   },
 };

@@ -1865,3 +1865,113 @@ export interface CommitHeatmapData {
     };
   };
 }
+
+
+/** 动态页的作者筛选：全部作者，或只显示本机身份提交的内容。 */
+export type ActivityAuthorMode = 'all' | 'me';
+
+/** 一条提交在动态里的展示形态（分支/标签只含直接指向该提交的引用）。 */
+export interface ActivityCommitItem {
+  hash: string;
+  subject: string;
+  /** 提交落地时间（committer date），与排序、分组使用同一个时钟 */
+  at: string;
+  branches: string[];
+  tags: string[];
+}
+
+/**
+ * 同一仓库、同一作者、时间相邻的若干次提交。
+ *
+ * 一次提交一张卡会把「一个上午提交 12 次」刷成 12 屏，所以服务端按
+ * 「同仓库 + 同作者 + 间隔不超过 2 小时」合并；中间夹了别的动态（推送、合并）
+ * 就断开，时间线仍按真实顺序读。
+ */
+export interface ActivityCommitGroupEvent {
+  kind: 'commit-group';
+  /** 稳定 id：`commits:<repositoryId>:<组内最新提交哈希>` */
+  id: string;
+  /** 组内最新一次提交的时间；排序与分页都用它 */
+  at: string;
+  repositoryId: string;
+  repositoryName: string;
+  authorName: string;
+  authorEmail: string;
+  commits: ActivityCommitItem[];
+}
+
+/** 用户在本应用里做过的事：推送、拉取、合并、建分支、打标签…… */
+export interface ActivityOperationEvent {
+  kind: 'operation';
+  id: string;
+  /** 完成时间；没有完成时间时用开始时间 */
+  at: string;
+  repositoryId: string;
+  repositoryName: string;
+  type: OperationType;
+  state: OperationState;
+  message: string;
+  durationMs: number | null;
+  /** 多分支/双线批次的逐分支结果 */
+  details: string[] | null;
+}
+
+export type ActivityFeedEvent = ActivityCommitGroupEvent | ActivityOperationEvent;
+
+/** 某一天的计数；动态页的日期头与顶部摘要共用。 */
+export interface ActivityDayCounts {
+  commits: number;
+  operations: number;
+}
+
+export interface ActivityFeedSummary {
+  /** 窗口内的提交总数（按提交条数，不是卡片数） */
+  commits: number;
+  /** 窗口内展示出来的操作数（已剔除自动 Fetch、提交等重复/背景事件） */
+  operations: number;
+  /** 有动态的仓库数 */
+  repositories: number;
+  /** 有提交的作者数（去重后的展示名） */
+  authors: number;
+  /** key 为本地日期 YYYY-MM-DD */
+  days: Record<string, ActivityDayCounts>;
+}
+
+/**
+ * 全局动态的一页数据。
+ *
+ * 游标是最后一条动态的 `at|id`，服务端从缓存的整窗结果里切片；同一窗口内
+ * 翻页不会重复或漏项。换范围/换仓库/切作者都会重算，游标随之失效。
+ */
+export interface ActivityFeedData {
+  events: ActivityFeedEvent[];
+  nextCursor: string | null;
+  range: {
+    /** 预设天数：7 / 15 / 30 / 60 / 90 / 180 / 365 */
+    days: number;
+    label: string;
+    /** 本地日期，含当天 */
+    start: string;
+    end: string;
+  };
+  summary: ActivityFeedSummary;
+  sources: {
+    commits: {
+      /** 成功读取的仓库数 */
+      scanned: number;
+      /** 单仓提交超过上限、只取了最近 N 条的仓库数 */
+      truncated: number;
+      unreadable: {
+        count: number;
+        /** 仓库名，最多 10 个 */
+        names: string[];
+        /** git 给出的失败原因（第一行，去重后取最常见的一条） */
+        reason: string | null;
+      };
+    };
+    operations: {
+      /** 操作日志的保留天数；动态范围超过它时，更早的时间只有提交 */
+      retentionDays: number;
+    };
+  };
+}

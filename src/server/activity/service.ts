@@ -1,0 +1,343 @@
+import os from 'node:os';
+import type {
+  ActivityFeedData,
+  ActivityFeedEvent,
+  ActivityOperationEvent,
+  OperationRecord,
+  RepositoryConfig,
+} from '../../shared/contracts.js';
+import {
+  resolveActivityWindow,
+  type ActivityRangeDays,
+  type ActivityWindow,
+} from '../../shared/activity-range.js';
+import { mapWithConcurrency } from '../concurrency.js';
+import { loadRepositories, resolveRepositoryPath } from '../config/store.js';
+import { runGit, runGitText } from '../git/runner.js';
+import { parseBranchDecorations, parseTagDecorations } from '../git/commits.js';
+import { operationLogRetentionDaysValue, readOperationHistorySince } from '../operations/service.js';
+import {
+  buildActivityEvents,
+  decodeActivityCursor,
+  filterCommitsByAuthor,
+  paginateActivity,
+  summarizeActivity,
+  type ActivityCommitRaw,
+} from './merge.js';
+
+/** 同时扫描的仓库数；与热力图同一套取舍：cpu 密集、上限 10。 */
+const scanConcurrency = Math.max(4, Math.min(10, Math.floor(os.availableParallelism() * 0.75)));
+/** 单仓提交上限。365 天窗口下活跃仓库可能上千条，超过就只取最近的，并在来源里标注。 */
+const commitLimitPerRepository = 2_000;
+const logTimeoutMs = 30_000;
+const maxLogBytes = 8_000_000;
+const cacheTtlMs = 15_000;
+const cacheMaxEntries = 8;
+
+export interface ActivityQuery {
+  days: ActivityRangeDays;
+  /** null 为全部启用仓库；空数组为明确的空选择 */
+  repositoryScope: string[] | null;
+  author: 'all' | 'me';
+  cursor: string | null;
+  limit: number;
+  refresh: boolean;
+}
+
+interface RepositoryScan {
+  repositoryId: string;
+  commits: ActivityCommitRaw[];
+  truncated: boolean;
+  unreadable: boolean;
+  reason: string | null;
+  /** 本机在这个仓库里用的提交邮箱（含全局回退），用于「只看我」 */
+  emails: string[];
+}
+
+interface ActivityBase {
+  events: ActivityFeedEvent[];
+  summary: ActivityFeedData['summary'];
+  sources: ActivityFeedData['sources'];
+}
+
+interface CacheEntry {
+  createdAt: number;
+  base: ActivityBase;
+}
+
+const cache = new Map<string, CacheEntry>();
+
+function cacheKey(options: ActivityQuery): string {
+  return JSON.stringify([
+    options.days,
+    options.repositoryScope === null ? null : [...options.repositoryScope].sort(),
+    options.author,
+  ]);
+}
+
+function rememberCache(key: string, base: ActivityBase): void {
+  cache.set(key, { createdAt: Date.now(), base });
+  while (cache.size > cacheMaxEntries) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    cache.delete(oldest);
+  }
+}
+
+/** 只给测试和「刷新」按钮用：丢掉某个范围的缓存，下一次请求重新扫。 */
+export function clearActivityCache(): void {
+  cache.clear();
+}
+
+/** 从 git 的失败信息里取一行能直接给用户看的原因。 */
+function gitFailureReason(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const firstLine = text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
+  if (!firstLine) return 'git 命令执行失败';
+  return firstLine.length > 200 ? firstLine.slice(0, 200) + '…' : firstLine;
+}
+
+const commitLogFormat = '--format=%H%x00%s%x00%an%x00%ae%x00%cI%x00%D';
+
+/**
+ * 解析 git log -z 的输出。
+ *
+ * 用 committer date 而不是 author date：动态回答「这件事什么时候落到仓库里」，
+ * 热力图回答「本人当时几点在写」，两者口径不同，不要合并。
+ */
+export function parseActivityCommits(output: string): Array<Omit<ActivityCommitRaw, 'repositoryId' | 'repositoryName'>> {
+  const fields = output.split('\0');
+  if (fields.at(-1) === '') fields.pop();
+  if (fields.length % 6 !== 0) throw new Error('读取动态提交失败');
+  const commits: Array<Omit<ActivityCommitRaw, 'repositoryId' | 'repositoryName'>> = [];
+  for (let index = 0; index < fields.length; index += 6) {
+    const hash = fields[index] ?? '';
+    const subject = fields[index + 1] ?? '';
+    const authorName = fields[index + 2] ?? '';
+    const authorEmail = fields[index + 3] ?? '';
+    const committedAt = fields[index + 4] ?? '';
+    const decoration = fields[index + 5] ?? '';
+    if (!/^[a-f0-9]{40,64}$/.test(hash) || !authorName || !Number.isFinite(Date.parse(committedAt))) {
+      throw new Error('读取动态提交失败');
+    }
+    commits.push({
+      hash,
+      subject,
+      at: new Date(committedAt).toISOString(),
+      authorName,
+      authorEmail,
+      branches: parseBranchDecorations(decoration),
+      tags: parseTagDecorations(decoration),
+    });
+  }
+  return commits;
+}
+
+/** 目录是不是 Git 仓库；只用来区分「空仓库（正常）」和「读不到（要去修）」。 */
+async function isGitRepository(cwd: string): Promise<boolean> {
+  try {
+    await runGitText(cwd, ['rev-parse', '--git-dir'], 5_000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 本机在某个仓库里的提交邮箱；没有本地配置时回退全局配置。 */
+async function repositoryEmails(cwd: string, globalEmail: string | null): Promise<string[]> {
+  const email = await runGitText(cwd, ['config', '--get', 'user.email'], 5_000).catch(() => '');
+  const trimmed = email.trim();
+  const emails = new Set<string>();
+  if (trimmed) emails.add(trimmed.toLowerCase());
+  if (globalEmail) emails.add(globalEmail.toLowerCase());
+  return [...emails];
+}
+
+function emptyScan(repository: RepositoryConfig): RepositoryScan {
+  return {
+    repositoryId: repository.id,
+    commits: [],
+    truncated: false,
+    unreadable: false,
+    reason: null,
+    emails: [],
+  };
+}
+
+async function scanRepository(
+  repository: RepositoryConfig,
+  cwd: string,
+  window: ActivityWindow,
+  needEmails: boolean,
+  globalEmail: string | null,
+): Promise<RepositoryScan> {
+  const emails = needEmails ? await repositoryEmails(cwd, globalEmail) : [];
+  const args = [
+    'log',
+    '--branches',
+    '--remotes',
+    '--tags',
+    'HEAD',
+    '--no-merges',
+    // 不用 --since：它靠「遇到比截止时间更老的提交就停止遍历」来省时间，一旦
+    // 历史上出现时钟倒挂（rebase、补提交），会连带着把更新的祖先一起截掉。
+    // 这里取最近 N 条再按日期过滤：多走一点历史，换来稳定的口径。
+    '--max-count=' + commitLimitPerRepository,
+    '-z',
+    commitLogFormat,
+  ];
+  let result: Awaited<ReturnType<typeof runGit>>;
+  try {
+    result = await runGit(cwd, args, logTimeoutMs, undefined, maxLogBytes);
+  } catch (error) {
+    // 目录不存在时 spawn 直接 ENOENT，不会返回 exitCode：与「git log 失败」同一类。
+    if (await isGitRepository(cwd)) return { ...emptyScan(repository), emails };
+    return { ...emptyScan(repository), emails, unreadable: true, reason: gitFailureReason(error) };
+  }
+  if (result.exitCode !== 0) {
+    // 空仓库（unborn HEAD）也是「还没有提交」，不是坏仓库：区分开才不会让刚
+    // 初始化的项目在动态来源里标红。
+    if (await isGitRepository(cwd)) return { ...emptyScan(repository), emails };
+    return {
+      ...emptyScan(repository),
+      emails,
+      unreadable: true,
+      reason: gitFailureReason(result.stderr || 'git log 执行失败'),
+    };
+  }
+  let parsed: ReturnType<typeof parseActivityCommits>;
+  try {
+    parsed = parseActivityCommits(result.stdout.toString('utf8'));
+  } catch (error) {
+    // 输出形状不对时按「这个仓库读不到」处理：整页失败会连累其它几十个仓库。
+    return { ...emptyScan(repository), emails, unreadable: true, reason: gitFailureReason(error) };
+  }
+  const start = Date.parse(window.startAt);
+  const commits = parsed
+    .filter((commit) => Date.parse(commit.at) >= start)
+    .map((commit) => ({ ...commit, repositoryId: repository.id, repositoryName: repository.name }));
+  // 只有「取满了上限、而且最老的一条仍在窗口内」才说明窗口内的提交被截掉了；
+  // 最老的一条已经早于窗口起点，说明窗口被完整覆盖。
+  const oldest = parsed.at(-1);
+  const truncated = result.stdoutTruncated
+    || (parsed.length >= commitLimitPerRepository && oldest !== undefined && Date.parse(oldest.at) >= start);
+  return {
+    repositoryId: repository.id,
+    commits,
+    truncated,
+    unreadable: false,
+    reason: null,
+    emails,
+  };
+}
+
+/** 把操作记录收敛成动态事件：自动 Fetch 与提交本身不算动态（提交会有自己的卡）。 */
+export function toOperationEvents(records: OperationRecord[], allowed: Set<string> | null): ActivityOperationEvent[] {
+  const events: ActivityOperationEvent[] = [];
+  for (const record of records) {
+    if (allowed !== null && !allowed.has(record.repositoryId)) continue;
+    if (record.state !== 'success' && record.state !== 'failed') continue;
+    if (record.type === 'commit') continue;
+    // 自动 Fetch 每十几分钟一轮、每仓一条，进动态会把时间线刷成噪音；
+    // 但失败的 Fetch 值得留下——那是需要用户看一眼的东西。
+    if (record.type === 'fetch' && record.state !== 'failed') continue;
+    const at = record.finishedAt ?? record.startedAt;
+    if (!at || !Number.isFinite(Date.parse(at))) continue;
+    events.push({
+      kind: 'operation',
+      id: record.id,
+      at: new Date(at).toISOString(),
+      repositoryId: record.repositoryId,
+      repositoryName: record.repositoryName,
+      type: record.type,
+      state: record.state,
+      message: record.message,
+      durationMs: record.durationMs ?? null,
+      details: record.details ?? null,
+    });
+  }
+  return events;
+}
+
+async function buildBase(options: ActivityQuery, window: ActivityWindow): Promise<ActivityBase> {
+  const config = await loadRepositories();
+  const scope = options.repositoryScope === null ? null : new Set(options.repositoryScope);
+  const repositories = config.repositories.filter(
+    (repository) => repository.enabled && (scope === null || scope.has(repository.id)),
+  );
+  const globalEmail = options.author === 'me'
+    ? await runGitText(process.cwd(), ['config', '--global', '--get', 'user.email'], 5_000).catch(() => '')
+    : null;
+  const scans = await mapWithConcurrency(repositories, scanConcurrency, (repository) =>
+    scanRepository(repository, resolveRepositoryPath(config, repository), window, options.author === 'me', globalEmail),
+  );
+
+  const unreadableNames: string[] = [];
+  const unreadableReasons = new Map<string, number>();
+  let truncated = 0;
+  const allCommits: ActivityCommitRaw[] = [];
+  for (const scan of scans) {
+    if (scan.unreadable) {
+      unreadableNames.push(repositories.find((repository) => repository.id === scan.repositoryId)?.name ?? scan.repositoryId);
+      if (scan.reason) unreadableReasons.set(scan.reason, (unreadableReasons.get(scan.reason) ?? 0) + 1);
+      continue;
+    }
+    if (scan.truncated) truncated += 1;
+    allCommits.push(...scan.commits);
+  }
+  let commits = allCommits;
+  if (options.author === 'me') {
+    // 「我」以全局 git 身份为准：仓库里配置成别人的检出（共享目录、代跑任务）
+    // 不应该把那个人的提交算进来。全局身份没配时才退回各仓本地身份。
+    const emails = new Set<string>();
+    if (globalEmail) emails.add(globalEmail.trim().toLowerCase());
+    else for (const scan of scans) for (const email of scan.emails) emails.add(email);
+    commits = filterCommitsByAuthor(allCommits, emails);
+  }
+
+  const allowedIds = new Set(repositories.map((repository) => repository.id));
+  const rawOperations = await readOperationHistorySince(Date.parse(window.startAt)).catch(() => [] as OperationRecord[]);
+  const operations = toOperationEvents(rawOperations, allowedIds);
+  const events = buildActivityEvents(commits, operations);
+  const summary = summarizeActivity(events, commits);
+
+  let reason: string | null = null;
+  let bestCount = 0;
+  for (const [text, count] of unreadableReasons) {
+    if (count > bestCount) {
+      reason = text;
+      bestCount = count;
+    }
+  }
+  return {
+    events,
+    summary,
+    sources: {
+      commits: {
+        scanned: scans.length - unreadableNames.length,
+        truncated,
+        unreadable: { count: unreadableNames.length, names: unreadableNames.slice(0, 10), reason },
+      },
+      operations: { retentionDays: operationLogRetentionDaysValue() },
+    },
+  };
+}
+
+/** 动态页的主入口：按范围/仓库/作者取整窗事件，再按游标切一页。 */
+export async function loadActivityFeed(options: ActivityQuery): Promise<ActivityFeedData> {
+  const window = resolveActivityWindow(options.days);
+  const key = cacheKey(options);
+  const cached = cache.get(key);
+  const fresh = cached !== undefined && Date.now() - cached.createdAt < cacheTtlMs;
+  const base = !options.refresh && fresh ? cached.base : await buildBase(options, window);
+  // 手动刷新重建出来的结果也要进缓存：否则紧接着的翻页/切回会拿到刷新前的旧窗口。
+  if (!fresh) rememberCache(key, base);
+  const page = paginateActivity(base.events, decodeActivityCursor(options.cursor), options.limit);
+  return {
+    events: page.events,
+    nextCursor: page.nextCursor,
+    range: { days: options.days, label: window.label, start: window.start, end: window.end },
+    summary: base.summary,
+    sources: base.sources,
+  };
+}

@@ -2272,6 +2272,157 @@ await sleep(300);
 await setViewport(1440, 900);
 await sleep(600);
 
+
+// 全局动态：顶部页签、默认 15 天、时间线、范围/仓库筛选、点卡片进仓库。
+// 操作记录在夹具里是空的（自动 Fetch 不进动态），所以这里断言提交与筛选，
+// 操作卡的渲染由本地真机探针覆盖（夹具里没有操作日志）。
+console.log('== 阶段 5f：动态页 ==');
+const activityNav = await ev(`(() => {
+  const button = [...document.querySelectorAll('.workspace-switcher button')].find((n) => n.textContent.includes('动态'));
+  if (!button) return false;
+  button.click();
+  return true;
+})()`);
+await sleep(1200);
+const activityState = await ev(`(async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  for (let attempt = 0; attempt < 40 && !document.querySelector('.activity-summary'); attempt += 1) await wait(100);
+  const stats = document.querySelector('.activity-summary-stats')?.textContent.replace(/\\s+/g, ' ').trim() ?? '';
+  return JSON.stringify({
+    heading: document.querySelector('.activity-heading h1')?.textContent ?? '',
+    nav: document.querySelector('.workspace-switcher button[aria-current="page"]')?.textContent.trim() ?? '',
+    stats,
+    range: document.querySelector('.activity-summary-range')?.textContent.trim() ?? '',
+    cards: document.querySelectorAll('.activity-card').length,
+    commitCards: document.querySelectorAll('.activity-card--commit').length,
+    days: document.querySelectorAll('.activity-day').length,
+    empty: !!document.querySelector('.activity-feed-state'),
+  });
+})()`);
+await shot('18-activity.png');
+await runGroup(
+  '动态页',
+  `
+  const activity = ${activityState};
+  add('点顶栏「动态」进入动态页', ${JSON.stringify(activityNav)} && activity.nav === '动态', activity.nav || 'missing');
+  add('标题与摘要都渲染出来', activity.heading === '动态' && activity.stats.includes('次提交'), activity.heading + ' · ' + activity.stats);
+  add('默认是近 15 天', activity.range.indexOf('近 15 天') === 0, activity.range);
+  add('时间线出现提交卡与日期分组', activity.commitCards > 0 && activity.days > 0, activity.commitCards + ' 卡 / ' + activity.days + ' 天');
+  add('没有整页空态/错误态', !activity.empty, activity.empty ? 'empty' : 'ok');
+`,
+);
+
+// 时间范围：7 天，窗口起点与 aria-pressed 同步。
+await ev(`document.querySelector('.activity-range button[data-days="7"]').click()`);
+await sleep(900);
+const activityRange = JSON.parse(await ev(`JSON.stringify({
+  text: document.querySelector('.activity-summary-range')?.textContent.trim() ?? '',
+  pressed: document.querySelector('.activity-range button[data-days="7"]')?.getAttribute('aria-pressed'),
+})`));
+await runGroup(
+  '动态页-范围',
+  `
+  const range = ${JSON.stringify(activityRange)};
+  add('切到近 7 天并回写窗口', range.text.indexOf('近 7 天') === 0, range.text);
+  add('分段控件标出当前范围', range.pressed === 'true', String(range.pressed));
+`,
+);
+
+// 仓库范围：只留 acme-web，时间线上不能出现别的仓库。
+await ev(`document.querySelector('.activity-scope .select-menu-trigger').click()`);
+await sleep(400);
+const activityScope = JSON.parse(await ev(`(async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const options = [...document.querySelectorAll('.activity-scope .select-menu-option')];
+  const total = options.length;
+  for (const option of options) {
+    const name = option.querySelector('strong')?.textContent.trim() ?? option.textContent.trim();
+    const selected = option.getAttribute('aria-selected') === 'true';
+    if (name !== 'acme-web' && selected) option.click();
+    if (name === 'acme-web' && !selected) option.click();
+  }
+  const apply = [...document.querySelectorAll('.activity-scope .select-menu-footer button')].find((button) => button.textContent.includes('应用'));
+  if (!apply) return JSON.stringify({ total, applied: false });
+  apply.click();
+  await wait(900);
+  return JSON.stringify({
+    total,
+    applied: true,
+    trigger: document.querySelector('.activity-scope .select-menu-trigger')?.textContent.trim() ?? '',
+    repos: [...new Set([...document.querySelectorAll('.activity-repo')].map((node) => node.textContent.trim()))],
+    stats: document.querySelector('.activity-summary-stats')?.textContent.replace(/\\s+/g, ' ').trim() ?? '',
+  });
+})()`));
+await runGroup(
+  '动态页-仓库范围',
+  `
+  const scope = ${JSON.stringify(activityScope)};
+  add('仓库范围能打开并列出全部仓库', scope.total >= 2, String(scope.total));
+  add('只选一个仓库后时间线只剩它', scope.applied && scope.trigger.includes('已选 1 个仓库') && scope.repos.length === 1 && scope.repos[0] === 'acme-web', scope.trigger + ' · ' + scope.repos.join(','));
+  add('摘要里的项目数跟着收窄', scope.stats.includes('1 个项目'), scope.stats);
+`,
+);
+
+// 只看我：只断言开关状态，夹具里的身份和本机全局身份不一定一致，数量不可写死。
+await ev(`[...document.querySelectorAll('.activity-author button')].find((button) => button.textContent.includes('只看我')).click()`);
+await sleep(800);
+const activityAuthor = JSON.parse(await ev(`JSON.stringify({
+  pressed: [...document.querySelectorAll('.activity-author button')].map((button) => button.textContent.trim() + '=' + button.getAttribute('aria-pressed')),
+  others: [...document.querySelectorAll('.activity-card--commit .activity-line strong')].map((node) => node.textContent.trim()).filter((name) => name !== 'Me'),
+})`));
+await runGroup(
+  '动态页-只看我',
+  `
+  const author = ${JSON.stringify(activityAuthor)};
+  add('「只看我」是可切换的互斥开关', author.pressed.includes('只看我=true') && author.pressed.includes('全部作者=false'), author.pressed.join(' | '));
+  add('筛选后不再出现别人的提交', author.others.length === 0, author.others.join(',') || 'none');
+`,
+);
+await ev(`[...document.querySelectorAll('.activity-author button')].find((button) => button.textContent.includes('全部作者')).click()`);
+await sleep(700);
+
+// 点卡片打开仓库抽屉；Esc 关闭。
+const activityCardClicked = await ev(`(() => {
+  const card = document.querySelector('.activity-card--commit') ?? document.querySelector('.activity-card');
+  if (!card) return false;
+  card.click();
+  return true;
+})()`);
+await sleep(700);
+const activityDrawerOpen = await ev(`!!document.querySelector('.repo-workspace-shell')`);
+await pressEsc();
+await sleep(400);
+const activityDrawerClosed = await ev(`!document.querySelector('.repo-workspace-shell')`);
+await runGroup(
+  '动态页-打开仓库',
+  `
+  add('点动态卡能打开仓库抽屉', ${JSON.stringify(activityCardClicked)} && ${JSON.stringify(activityDrawerOpen)}, '${activityDrawerOpen}');
+  add('Esc 关闭抽屉', ${JSON.stringify(activityDrawerClosed)}, '${activityDrawerClosed}');
+`,
+);
+
+// 1024：四个页签与时间线都不许横向溢出。
+await setViewport(1024, 900);
+await sleep(700);
+const activityNarrow = JSON.parse(await ev(`JSON.stringify({
+  overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  width: document.documentElement.scrollWidth,
+  nav: [...document.querySelectorAll('.workspace-switcher button')].map((node) => Math.round(node.getBoundingClientRect().width)),
+  cards: [...document.querySelectorAll('.activity-card')].map((node) => Math.round(node.getBoundingClientRect().width)),
+})`));
+await shot('18b-activity-1024.png');
+await runGroup(
+  '动态页 1024',
+  `
+  const narrow = ${JSON.stringify(activityNarrow)};
+  add('1024 下无横向溢出', !narrow.overflow, narrow.width + 'px');
+  add('四个页签都在一行内', narrow.nav.length === 4 && narrow.nav.every((width) => width > 60), narrow.nav.join('/'));
+  add('卡片跟着收窄到内容宽度', narrow.cards.length === 0 || narrow.cards.every((width) => width <= 972), narrow.cards.slice(0, 3).join('/'));
+`,
+);
+await setViewport(1440, 900);
+await sleep(600);
+
 // 按块暂存的入口曾经对未跟踪文件也渲染出来：它的 diff 是前端按文件内容合成的纯新增，
 // 而后端按块操作走 `git diff -- <path>`，未跟踪文件不在其中，点下去必然 409。这里用同一
 // 个仓库里的两类文件把边界钉住——未跟踪不给按钮，已跟踪必须有。

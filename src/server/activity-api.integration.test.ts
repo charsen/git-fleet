@@ -1,0 +1,178 @@
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { ActivityFeedData, RepositoryConfig } from '../shared/contracts.js';
+
+const execute = promisify(execFile);
+let root: string | undefined;
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.resetModules();
+  if (root) await rm(root, { recursive: true, force: true });
+});
+
+const hoursAgo = (hours: number): Date => new Date(Date.now() - hours * 60 * 60 * 1000);
+
+async function commitAt(directory: string, message: string, at: Date, author = { name: 'Me', email: 'me@example.test' }): Promise<void> {
+  await writeFile(path.join(directory, 'note.txt'), message + '\n', { flag: 'a' });
+  await execute('git', ['-C', directory, 'add', '.']);
+  await execute('git', [
+    '-C', directory,
+    '-c', 'user.name=' + author.name,
+    '-c', 'user.email=' + author.email,
+    '-c', 'commit.gpgsign=false',
+    'commit', '-qm', message,
+  ], {
+    env: {
+      ...process.env,
+      GIT_AUTHOR_DATE: at.toISOString(),
+      GIT_COMMITTER_DATE: at.toISOString(),
+    },
+  });
+}
+
+function operation(overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: 'op-' + Math.random().toString(16).slice(2),
+    batchId: null,
+    repositoryId: 'alpha',
+    repositoryName: 'alpha',
+    type: 'push',
+    state: 'success',
+    startedAt: hoursAgo(1).toISOString(),
+    finishedAt: hoursAgo(1).toISOString(),
+    durationMs: 1200,
+    message: '已推送',
+    details: null,
+    ...overrides,
+  };
+}
+
+it('动态接口按范围、仓库、作者筛选，并分页返回提交与操作', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'mf-activity-api-'));
+  for (const [variable, directory] of [
+    ['GIT_FLEET_HOME', 'fleet'], ['GIT_FLEET_CLAUDE_HOME', 'claude'], ['GIT_FLEET_CODEX_HOME', 'codex'],
+  ]) vi.stubEnv(variable, path.join(root, directory));
+  vi.stubEnv('GIT_FLEET_PORT', '8787');
+  vi.resetModules();
+
+  const repositories: RepositoryConfig[] = [];
+  const makeRepo = async (name: string, identity: { name: string; email: string }) => {
+    const directory = path.join(root!, name);
+    await mkdir(directory);
+    await execute('git', ['-C', directory, 'init', '-q', '-b', 'main']);
+    await execute('git', ['-C', directory, 'config', 'user.name', identity.name]);
+    await execute('git', ['-C', directory, 'config', 'user.email', identity.email]);
+    await execute('git', ['-C', directory, 'config', 'commit.gpgsign', 'false']);
+    repositories.push({
+      id: name, name, root: 'fixture', path: directory, group: 'Demo', enabled: true, pinned: false,
+      order: 0, tags: [], aiCommitPolicy: 'disabled',
+      capabilities: { fetch: true, pull: true, push: true, stage: true, commit: true, stash: true },
+    });
+    return directory;
+  };
+
+  const alpha = await makeRepo('alpha', { name: 'Me', email: 'me@example.test' });
+  const beta = await makeRepo('beta', { name: 'Other', email: 'other@example.test' });
+  await commitAt(alpha, 'alpha recent', hoursAgo(1));
+  await commitAt(alpha, 'alpha grouped', hoursAgo(2));
+  await commitAt(alpha, 'alpha ten days', hoursAgo(24 * 10));
+  await commitAt(beta, 'beta three days', hoursAgo(24 * 3), { name: 'Other', email: 'other@example.test' });
+  await commitAt(beta, 'beta forty days', hoursAgo(24 * 40), { name: 'Other', email: 'other@example.test' });
+
+  // 空仓库不算坏仓库；目录不存在才算读不到。
+  const empty = await makeRepo('empty', { name: 'Me', email: 'me@example.test' });
+  void empty;
+  repositories.push({
+    ...repositories[0]!, id: 'missing', name: 'missing', path: path.join(root!, 'missing-directory'), order: 3,
+  });
+
+  const globalConfig = path.join(root, 'gitconfig');
+  await writeFile(globalConfig, '[user]\n\tname = Me\n\temail = me@example.test\n');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', globalConfig);
+  const { updateRepositories } = await import('./config/store.js');
+  await updateRepositories(() => ({
+    version: 1,
+    settings: { roots: {}, defaultRemote: 'origin', scanDepth: 2, localScanConcurrency: 2, networkConcurrency: 2 },
+    repositories,
+  }));
+
+  // 操作日志：自动 Fetch 成功不进动态；失败的 Fetch 要留下；提交本身交给提交卡。
+  const records = [
+    operation({ id: 'push-recent', repositoryId: 'alpha', repositoryName: 'alpha', type: 'push', state: 'success', finishedAt: hoursAgo(0.5).toISOString(), startedAt: hoursAgo(0.52).toISOString() }),
+    operation({ id: 'fetch-ok', repositoryId: 'alpha', repositoryName: 'alpha', type: 'fetch', state: 'success', finishedAt: hoursAgo(0.3).toISOString() }),
+    operation({ id: 'fetch-failed', repositoryId: 'beta', repositoryName: 'beta', type: 'fetch', state: 'failed', message: '连接超时', finishedAt: hoursAgo(24).toISOString() }),
+    operation({ id: 'commit-op', repositoryId: 'alpha', repositoryName: 'alpha', type: 'commit', state: 'success', finishedAt: hoursAgo(1).toISOString() }),
+    operation({ id: 'merge-beta', repositoryId: 'beta', repositoryName: 'beta', type: 'merge', state: 'success', finishedAt: hoursAgo(24 * 5).toISOString() }),
+    operation({ id: 'push-old', repositoryId: 'alpha', repositoryName: 'alpha', type: 'push', state: 'success', finishedAt: hoursAgo(24 * 20).toISOString() }),
+  ].sort((left, right) => String(left.finishedAt).localeCompare(String(right.finishedAt)));
+  const operationsDirectory = path.join(root, 'fleet', '.data', 'operations');
+  await mkdir(operationsDirectory, { recursive: true });
+  await writeFile(
+    path.join(operationsDirectory, 'operations-' + new Date().toISOString().slice(0, 10) + '.jsonl'),
+    records.map((record) => JSON.stringify(record)).join('\n') + '\n',
+  );
+
+  const { buildApp } = await import('./app.js');
+  const app = await buildApp();
+  const get = (query = '') => app.inject({ method: 'GET', url: '/api/activity' + query, headers: { host: '127.0.0.1:8787' } });
+  const selection = (ids: string[]) => '&repositoryIds=' + encodeURIComponent(JSON.stringify(ids));
+  try {
+    const all = await get();
+    expect(all.statusCode).toBe(200);
+    const data = all.json<ActivityFeedData>();
+    expect(data.range).toMatchObject({ days: 15 });
+    // 默认包含两个仓库近 15 天的提交（alpha 3 + beta 1）和 3 条操作
+    // （push、失败的 Fetch、beta 的 merge）；旧 push（20 天）在窗口外。
+    expect(data.summary).toMatchObject({ commits: 4, operations: 3, repositories: 2 });
+    expect(data.sources.commits.unreadable.count).toBe(1);
+    expect(data.sources.commits.unreadable.names).toEqual(['missing']);
+    const ids = data.events.map((event) => event.id);
+    expect(ids[0]).toBe('push-recent');
+    expect(ids).toContain('fetch-failed');
+    expect(ids).toContain('merge-beta');
+    expect(ids).not.toContain('fetch-ok');
+    expect(ids).not.toContain('commit-op');
+    const group = data.events.find((event) => event.kind === 'commit-group' && event.repositoryId === 'alpha' && event.commits.length > 1);
+    expect(group).toBeTruthy();
+
+    const seven = (await get('?range=7')).json<ActivityFeedData>();
+    expect(seven.summary.commits).toBe(3); // 十天前那条不在 7 天窗口
+    expect(seven.summary.operations).toBe(3); // push、失败 Fetch、5 天前的 merge 都在窗口
+
+    const scope = (await get('?range=30' + selection(['beta']))).json<ActivityFeedData>();
+    expect(scope.summary.commits).toBe(1);
+    expect(scope.events.every((event) => event.repositoryId === 'beta')).toBe(true);
+    expect(scope.sources.commits.scanned).toBe(1);
+
+    const me = (await get('?author=me')).json<ActivityFeedData>();
+    expect(me.summary.commits).toBe(3); // beta 的提交都来自 other
+    expect(me.summary.authors).toBe(1);
+    // 操作是「我」在本应用里做的，不受作者筛选影响。
+    expect(me.summary.operations).toBe(3);
+
+    const oldRange = (await get('?range=365')).json<ActivityFeedData>();
+    expect(oldRange.summary.commits).toBe(5); // 40 天前的 beta 提交也算进来
+
+    // 分页：按游标逐页取，不重不漏，最后返回空页。
+    const first = (await get('?limit=2')).json<ActivityFeedData>();
+    expect(first.events).toHaveLength(2);
+    expect(first.nextCursor).toBeTruthy();
+    const second = (await get('?limit=2&cursor=' + encodeURIComponent(first.nextCursor!))).json<ActivityFeedData>();
+    const firstIds = first.events.map((event) => event.id);
+    expect(second.events.some((event) => firstIds.includes(event.id))).toBe(false);
+
+    // 坏游标与非法参数：游标回落到第一页；仓库参数非法则 400，和热力图一致。
+    const badCursor = (await get('?limit=2&cursor=broken')).json<ActivityFeedData>();
+    expect(badCursor.events.map((event) => event.id)).toEqual(first.events.map((event) => event.id));
+    expect((await get('?repositoryIds=' + encodeURIComponent('{}'))).statusCode).toBe(400);
+
+    // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
+    expect((await get('?refresh=1')).statusCode).toBe(200);
+  } finally {
+    await app.close();
+  }
+});
