@@ -259,6 +259,27 @@ const hover = async (selector) => {
 // 指针停在行上，下一段断言「常态」就会测到 hover 态。断言前先把它移开。
 const parkPointer = () => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3, button: 'none' });
 
+/**
+ * 真实滚轮。CDP 的 mouseWheel 会走浏览器的滚动链，能验出「列表滚到底后页面被
+ * 带走、下拉跟着关掉」这种只有真机才有的行为；页面里合成的 WheelEvent 不会真的滚动。
+ */
+const wheelOn = async (selector, deltaY, times = 3) => {
+  const point = await ev(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return JSON.stringify({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) });
+  })()`);
+  if (!point) throw new Error(`滚轮目标找不到 ${selector}`);
+  const { x, y } = JSON.parse(point);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+  for (let index = 0; index < times; index += 1) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY, button: 'none' });
+    await sleep(60);
+  }
+  await sleep(250);
+};
+
 // 真实按下 → 移动 → 松开。拖动中的 mouseMoved 必须带 buttons:1，
 // 否则页面收到的只是「指针路过」，不会产生按住拖拽的语义。
 const dragPointer = async (from, to, steps = 8) => {
@@ -1155,6 +1176,62 @@ await runGroup(
   add('筛到 0 条时数字仍是全量', menu.visible === 0 && (menu.filtered || '').indexOf('共 ' + menu.total + ' 项') > 0, '可见 ' + menu.visible);
   add('清掉搜索后按钮回到「全选」', menu.restored === '全选', menu.restored);
   add('再点一次收起面板', menu.closed, menu.closed ? 'closed' : 'open');
+`,
+);
+
+// 滚轮不能「漏」到背后的页面：长列表滚到底后浏览器会把剩余滚动链给页面，而页面滚动
+// 又会按设计关掉下拉——表现是「滚两下下拉没了、页面还跑了一截」。这里用真实滚轮打在
+// 列表和固定搜索区上，断言页面没动、下拉还开着。
+console.log('== 阶段 5c-2：仓库范围滚轮不穿透 ==');
+const scrollState = () => ev(`(() => {
+  const trigger = document.querySelector('.analytics-repository-scope .select-menu-trigger');
+  const list = document.querySelector('.select-menu-multiple-list');
+  return JSON.stringify({
+    y: Math.round(window.scrollY),
+    open: trigger ? trigger.getAttribute('aria-expanded') : null,
+    top: list ? Math.round(list.scrollTop) : -1,
+    max: list ? Math.round(list.scrollHeight - list.clientHeight) : -1,
+  });
+})()`);
+await ev(`window.scrollTo(0, 0)`);
+// 这一下滚动的 scroll 事件按设计会关掉已打开的下拉，必须等它落地再打开；
+// 打开动作和事件抢在同一帧里时，下拉会在打开后的下一拍被关掉（测试随机失败）。
+await sleep(300);
+const wheelOpened = await ev(`(async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const trigger = document.querySelector('.analytics-repository-scope .select-menu-trigger');
+  if (!trigger) return false;
+  if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await wait(100);
+    if (document.querySelector('.select-menu-multiple-list')) break;
+  }
+  return trigger.getAttribute('aria-expanded') === 'true';
+})()`);
+const wheelBaseline = JSON.parse(await scrollState());
+await wheelOn('.select-menu-multiple-list', 200);
+const wheelMid = JSON.parse(await scrollState());
+// 已经到底还继续向下滚：这一下最容易把剩余滚动链给页面。
+await wheelOn('.select-menu-multiple-list', 400);
+const wheelBottom = JSON.parse(await scrollState());
+// 指针停在固定的搜索区上滚：它不是滚动容器，不能让它把页面带走。
+await wheelOn('.select-menu-search', -120);
+const wheelSearch = JSON.parse(await scrollState());
+await pressEsc();
+await sleep(200);
+await runGroup(
+  '仓库范围滚轮',
+  `
+  const opened = ${wheelOpened};
+  const base = ${JSON.stringify(wheelBaseline)};
+  const mid = ${JSON.stringify(wheelMid)};
+  const bottom = ${JSON.stringify(wheelBottom)};
+  const search = ${JSON.stringify(wheelSearch)};
+  add('下拉可打开且列表本身可滚', opened && base.open === 'true' && base.max > 0, JSON.stringify(base));
+  add('列表里的滚轮先滚列表', mid.top > base.top, base.top + ' → ' + mid.top);
+  add('滚到底后页面没被带走', bottom.y === base.y, '基线 ' + base.y + '，到底 ' + bottom.y);
+  add('滚到底后下拉仍然打开', bottom.open === 'true', String(bottom.open));
+  add('搜索区上的滚轮也不落到页面', search.y === base.y && search.open === 'true', 'y=' + search.y + ' open=' + search.open);
 `,
 );
 
