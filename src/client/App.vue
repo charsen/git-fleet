@@ -444,9 +444,7 @@ const activityRepositoryStorageKey = 'moo-fleet:activity-repositories:v1';
 const activityAuthorStorageKey = 'moo-fleet:activity-author:v1';
 const activityScopeHydrated = ref(false);
 /** 搜索词不进本地存储：它是临时动作，刷新页面回到完整时间线更符合预期。 */
-const activityQueryInput = ref('');
 const activityQuery = ref('');
-let activityQueryTimer: number | null = null;
 
 function loadActivityRange(): ActivityRangeDays {
   try {
@@ -486,6 +484,7 @@ const activityHasNew = ref(false);
 let activityRequestSeq = 0;
 let activityLoadedAt = 0;
 let activityPollTimer: number | null = null;
+let activityPollBusy = false;
 
 const activityData = computed<ActivityFeedData | null>(() => (
   activitySummary.value && activitySources.value && activityRangeInfo.value
@@ -521,19 +520,9 @@ function setActivityRepositoryScope(scope: AnalyticsRepositoryScope): void {
   }
 }
 
-/** 输入框每次按键都更新文本，250ms 后才触发查询；清空立即生效。 */
+/** 子组件已经做 250ms 防抖，这里只落在查询状态上。 */
 function setActivityQuery(value: string): void {
-  activityQueryInput.value = value;
-  if (activityQueryTimer !== null) window.clearTimeout(activityQueryTimer);
-  if (!value.trim()) {
-    activityQueryTimer = null;
-    activityQuery.value = '';
-    return;
-  }
-  activityQueryTimer = window.setTimeout(() => {
-    activityQueryTimer = null;
-    activityQuery.value = value.trim();
-  }, 250);
+  activityQuery.value = value.trim();
 }
 
 function setActivityAuthor(author: ActivityAuthorMode): void {
@@ -610,9 +599,11 @@ watch([activityRange, activityRepositoryScope, activityAuthor, activityQuery], (
 /** 顶部有没有新动态：只在页面可见、没有在加载时检查；失败静默，不打扰已有内容。 */
 async function pollActivityForNew(): Promise<void> {
   if (!activityEnabled.value || document.visibilityState !== 'visible') return;
+  if (activityPollBusy || activityHasNew.value) return;
   if (activityLoading.value || activityRefreshing.value || activityLoadingMore.value) return;
   if (!activityData.value) return;
   const key = JSON.stringify([activityRange.value, activityRepositoryScope.value, activityAuthor.value, activityQuery.value]);
+  activityPollBusy = true;
   try {
     const data = await api.activity({
       days: activityRange.value,
@@ -627,6 +618,8 @@ async function pollActivityForNew(): Promise<void> {
     if (hasNewActivity(activityEvents.value[0]?.id ?? null, data.events[0]?.id ?? null)) activityHasNew.value = true;
   } catch {
     // 轮询是锦上添花：失败时保持现有时间线，不弹错误。
+  } finally {
+    activityPollBusy = false;
   }
 }
 
@@ -655,6 +648,8 @@ watch(activityEnabled, (enabled) => {
   startActivityPolling();
   // 三分钟内的数据直接复用；切走再切回来不该每次都重扫几十个仓库。
   if (Date.now() - activityLoadedAt > 180_000) void loadActivity(true);
+  // 数据已经过了一分钟就先查一次：切回来能立刻看到「有新动态」，不用干等下一轮轮询。
+  else if (activityLoadedAt > 0 && Date.now() - activityLoadedAt > 60_000) void pollActivityForNew();
 });
 
 onBeforeUnmount(stopActivityPolling);
@@ -8481,7 +8476,7 @@ onBeforeUnmount(() => {
         @update:author="setActivityAuthor"
         @update:query="setActivityQuery"
         @refresh-new="refreshNewActivity"
-        :query="activityQueryInput"
+        :query="activityQuery"
         @load-more="loadActivity(false)"
         @retry="loadActivity(true, { refresh: true })"
         @open-repository="openActivityRepository"

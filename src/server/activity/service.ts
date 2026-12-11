@@ -36,6 +36,30 @@ const logTimeoutMs = 30_000;
 const maxLogBytes = 8_000_000;
 const cacheTtlMs = 15_000;
 const cacheMaxEntries = 8;
+/**
+ * 单仓提交扫描缓存。
+ *
+ * 动态页每次切范围/筛选、以及每分钟一次的新动态轮询，都会重建整窗事件；
+ * 若每次都重跑 `git log`，几十个仓库的重复读取会白烧 CPU。这里按仓库缓存
+ * 「最近 N 条提交」的解析结果，用 refs + HEAD 的签名判断是否失效——有提交、
+ * fetch、建删分支都会改变签名，没变就直接复用。窗口裁剪在缓存之后做，
+ * 所以同一份缓存能服务 7 天到 365 天的所有范围。
+ */
+const commitScanCacheTtlMs = 10 * 60_000;
+const commitScanCacheMaxEntries = 80;
+
+type ParsedCommit = ReturnType<typeof parseActivityCommits>[number];
+
+interface CommitScanCacheEntry {
+  signature: string;
+  /** 未按时间窗口裁剪的最近 N 条提交 */
+  commits: ParsedCommit[];
+  /** 输出被截断或取满单仓上限 */
+  hitLimit: boolean;
+  savedAt: number;
+}
+
+const commitScanCache = new Map<string, CommitScanCacheEntry>();
 
 export interface ActivityQuery {
   days: ActivityRangeDays;
@@ -92,6 +116,7 @@ function rememberCache(key: string, base: ActivityBase): void {
 /** 只给测试和「刷新」按钮用：丢掉某个范围的缓存，下一次请求重新扫。 */
 export function clearActivityCache(): void {
   cache.clear();
+  commitScanCache.clear();
 }
 
 /** 从 git 的失败信息里取一行能直接给用户看的原因。 */
@@ -169,6 +194,50 @@ function emptyScan(repository: RepositoryConfig): RepositoryScan {
   };
 }
 
+/** refs + HEAD 的当前 sha；没有引用（空仓库）时返回 null，不缓存。 */
+async function repositorySignature(cwd: string): Promise<string | null> {
+  try {
+    return await runGitText(cwd, ['rev-parse', '--branches', '--remotes', '--tags', 'HEAD'], 5_000);
+  } catch {
+    return null;
+  }
+}
+
+function rememberCommitScan(cwd: string, entry: CommitScanCacheEntry): void {
+  commitScanCache.set(cwd, entry);
+  while (commitScanCache.size > commitScanCacheMaxEntries) {
+    const oldest = commitScanCache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    commitScanCache.delete(oldest);
+  }
+}
+
+/** 把缓存/扫描到的原始提交裁到窗口，并补上仓库身份。 */
+function finalizeRepositoryScan(
+  repository: RepositoryConfig,
+  parsed: ParsedCommit[],
+  hitLimit: boolean,
+  window: ActivityWindow,
+  emails: string[],
+): RepositoryScan {
+  const start = Date.parse(window.startAt);
+  const commits = parsed
+    .filter((commit) => Date.parse(commit.at) >= start)
+    .map((commit) => ({ ...commit, repositoryId: repository.id, repositoryName: repository.name }));
+  // 只有「取满了上限、而且最老的一条仍在窗口内」才说明窗口内的提交被截掉了；
+  // 最老的一条已经早于窗口起点，说明窗口被完整覆盖。
+  const oldest = parsed.at(-1);
+  const truncated = hitLimit && oldest !== undefined && Date.parse(oldest.at) >= start;
+  return {
+    repositoryId: repository.id,
+    commits,
+    truncated,
+    unreadable: false,
+    reason: null,
+    emails,
+  };
+}
+
 async function scanRepository(
   repository: RepositoryConfig,
   cwd: string,
@@ -177,6 +246,13 @@ async function scanRepository(
   globalEmail: string | null,
 ): Promise<RepositoryScan> {
   const emails = needEmails ? await repositoryEmails(cwd, globalEmail) : [];
+  const signature = await repositorySignature(cwd);
+  if (signature !== null) {
+    const cached = commitScanCache.get(cwd);
+    if (cached && cached.signature === signature && Date.now() - cached.savedAt < commitScanCacheTtlMs) {
+      return finalizeRepositoryScan(repository, cached.commits, cached.hitLimit, window, emails);
+    }
+  }
   const args = [
     'log',
     '--branches',
@@ -210,30 +286,18 @@ async function scanRepository(
       reason: gitFailureReason(result.stderr || 'git log 执行失败'),
     };
   }
-  let parsed: ReturnType<typeof parseActivityCommits>;
+  let parsed: ParsedCommit[];
   try {
     parsed = parseActivityCommits(result.stdout.toString('utf8'));
   } catch (error) {
     // 输出形状不对时按「这个仓库读不到」处理：整页失败会连累其它几十个仓库。
     return { ...emptyScan(repository), emails, unreadable: true, reason: gitFailureReason(error) };
   }
-  const start = Date.parse(window.startAt);
-  const commits = parsed
-    .filter((commit) => Date.parse(commit.at) >= start)
-    .map((commit) => ({ ...commit, repositoryId: repository.id, repositoryName: repository.name }));
-  // 只有「取满了上限、而且最老的一条仍在窗口内」才说明窗口内的提交被截掉了；
-  // 最老的一条已经早于窗口起点，说明窗口被完整覆盖。
-  const oldest = parsed.at(-1);
-  const truncated = result.stdoutTruncated
-    || (parsed.length >= commitLimitPerRepository && oldest !== undefined && Date.parse(oldest.at) >= start);
-  return {
-    repositoryId: repository.id,
-    commits,
-    truncated,
-    unreadable: false,
-    reason: null,
-    emails,
-  };
+  const hitLimit = result.stdoutTruncated || parsed.length >= commitLimitPerRepository;
+  if (signature !== null) {
+    rememberCommitScan(cwd, { signature, commits: parsed, hitLimit, savedAt: Date.now() });
+  }
+  return finalizeRepositoryScan(repository, parsed, hitLimit, window, emails);
 }
 
 /**

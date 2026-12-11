@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Component } from 'vue';
 import type {
   ActivityAuthorMode,
@@ -90,6 +90,9 @@ const commitPreview = 3;
 const detailPreview = 2;
 const batchPreview = 3;
 const expanded = ref<Set<string>>(new Set());
+/** 输入框自己管草稿与防抖：每敲一个字都通知父组件会让整棵 App 重渲染。 */
+const queryDraft = ref(props.query);
+let queryTimer: number | null = null;
 const copiedHash = ref<string | null>(null);
 const copyError = ref('');
 const copyErrorHash = ref<string | null>(null);
@@ -180,9 +183,38 @@ async function copyHash(hash: string): Promise<void> {
   }, 1400);
 }
 
-function onSearchInput(event: Event): void {
-  emit('update:query', (event.target as HTMLInputElement).value);
+watch(() => props.query, (value) => {
+  // 防抖把尾部空格 trim 掉后不要再回写输入框，否则正在输入的空格会突然消失。
+  if (value !== queryDraft.value && value !== queryDraft.value.trim()) queryDraft.value = value;
+});
+
+function emitQuerySoon(value: string): void {
+  if (queryTimer !== null) window.clearTimeout(queryTimer);
+  if (!value.trim()) {
+    queryTimer = null;
+    emit('update:query', '');
+    return;
+  }
+  queryTimer = window.setTimeout(() => {
+    queryTimer = null;
+    emit('update:query', value.trim());
+  }, 250);
 }
+
+function onSearchInput(event: Event): void {
+  queryDraft.value = (event.target as HTMLInputElement).value;
+  emitQuerySoon(queryDraft.value);
+}
+
+function clearQuery(): void {
+  queryDraft.value = '';
+  emitQuerySoon('');
+}
+
+onBeforeUnmount(() => {
+  if (queryTimer !== null) window.clearTimeout(queryTimer);
+  if (copiedTimer !== null) window.clearTimeout(copiedTimer);
+});
 
 function timeLabel(iso: string): string {
   return relativeTime(iso, { longAgo: 'date' });
@@ -242,16 +274,16 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
         <div class="activity-search">
           <Search :size="14" aria-hidden="true" />
           <input
-            :value="query"
+            :value="queryDraft"
             type="search"
             maxlength="120"
             spellcheck="false"
             placeholder="搜索提交、仓库、作者或操作"
             aria-label="搜索动态"
             @input="onSearchInput"
-            @keydown.esc.prevent="emit('update:query', '')"
+            @keydown.esc.prevent="clearQuery"
           />
-          <button v-if="query" class="activity-search-clear" type="button" aria-label="清空搜索" title="清空搜索" @click="emit('update:query', '')"><X :size="13" /></button>
+          <button v-if="query" class="activity-search-clear" type="button" aria-label="清空搜索" title="清空搜索" @click="clearQuery"><X :size="13" /></button>
         </div>
         <div class="activity-filters">
         <div class="activity-range" role="group" aria-label="动态时间范围">

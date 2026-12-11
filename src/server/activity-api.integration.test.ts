@@ -193,6 +193,12 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(noMatch.events).toEqual([]);
     expect(noMatch.summary).toMatchObject({ commits: 0, operations: 0 });
 
+    // 单仓扫描缓存必须按 refs 失效：新增提交后 refresh=1 要立即出现，不能吃旧缓存。
+    await commitAt(alpha, 'alpha after cache', new Date(Date.now() - 30 * 60_000));
+    const afterCache = (await get('?q=' + encodeURIComponent('after cache') + '&refresh=1')).json<ActivityFeedData>();
+    expect(afterCache.summary.commits).toBe(1);
+    expect(afterCache.events[0]).toMatchObject({ kind: 'commit-group' });
+
     // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
     expect((await get('?refresh=1')).statusCode).toBe(200);
   } finally {
