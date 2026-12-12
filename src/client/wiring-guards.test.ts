@@ -140,8 +140,10 @@ describe('选中文件保存到 Stash 的接线', () => {
     expect(workspace).toContain('checkedStashPaths.length > maxStashFileSelection');
     expect(serverApp).toContain('await resolveStashPaths(id, absolutePath, input.fileIds)');
     expect(serverApp).toContain('resolveCurrentFileAction(repositoryId, fileId, currentFiles)');
-    expect(stashGit).toContain("statusArgs.push('--', ...scopedPaths)");
-    expect(stashGit).toContain("args.push('--', ...scopedPaths)");
+    expect(stashGit).toContain("statusArgs.push('--', ...scopedPathspecs)");
+    expect(stashGit).toContain("args.push('--', ...scopedPathspecs)");
+    // 文件名里的 pathspec 魔法（如 (glob)*）必须按字面量处理，否则会整仓 stash。
+    expect(stashGit).toContain(':(literal)');
     expect(stashGit).toContain('safeRepositoryPath(cwd, relativePath)');
   });
 

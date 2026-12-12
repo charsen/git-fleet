@@ -45,7 +45,11 @@ export function safeRepositoryPath(cwd: string, relativePath: string): void {
   }
   const absolutePath = path.resolve(cwd, relativePath);
   const relative = path.relative(cwd, absolutePath);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) throw invalidRequestError('Git 文件路径超出仓库');
+  // `..foo` 是合法的文件名（path.relative 返回 `..foo`），不是上级目录；
+  // 只有恰好 `..` 或以 `../` 开头才是越界。
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw invalidRequestError('Git 文件路径超出仓库');
+  }
 }
 
 function pruneExpiredFileTokens(now: number): void {
@@ -220,6 +224,10 @@ export async function discardFileChange(
   if (file.conflicted) throw new Error('冲突文件必须手工处理，不能快捷删除或丢弃');
   if (file.staged) throw new Error('文件已暂存，请先取消暂存再处理');
   if (file.untracked) {
+    // -uall 把未跟踪的嵌套仓库列成目录条目（带尾斜杠）；按「文件」整目录移进
+    // 废纸篓会把里面另一个仓库的未提交工作一起带走，Git 自己也要 -ff 才敢这么干。
+    const untrackedInfo = await lstat(path.resolve(cwd, file.path)).catch(() => null);
+    if (untrackedInfo?.isDirectory()) throw new Error('未跟踪的嵌套仓库需要手工处理，不能一键删除');
     await moveToTrash(path.resolve(cwd, file.path));
     return { action: 'trash', path: file.path };
   }
@@ -231,8 +239,16 @@ export async function discardFileChange(
   if (!['M', 'D', 'T'].includes(file.worktreeStatus)) {
     throw new Error('重命名或复杂文件状态必须手工处理');
   }
-  if (file.worktreeStatus !== 'D') await moveToTrash(path.resolve(cwd, file.path));
-  await runGitTextLiteral(cwd, ['restore', '--worktree', '--', file.path]);
+  const trashed = file.worktreeStatus !== 'D';
+  if (trashed) await moveToTrash(path.resolve(cwd, file.path));
+  try {
+    await runGitTextLiteral(cwd, ['restore', '--worktree', '--', file.path]);
+  } catch (error) {
+    // 已经进废纸篓却没恢复出来：必须告诉用户原文件在哪，不能只报 Git 错误。
+    if (!trashed) throw error;
+    const message = error instanceof Error ? error.message : '请手动处理';
+    throw new Error(`恢复 Git 版本失败，原文件仍在系统废纸篓：${message}`, { cause: error });
+  }
   return { action: 'restore', path: file.path };
 }
 
@@ -264,6 +280,8 @@ export async function discardUncommittedFiles(
     safeRepositoryPath(cwd, file.path);
     if (file.conflicted) throw new Error('冲突文件必须手工处理，不能快捷删除或丢弃');
     if (!isUncommittedNewFile(file)) throw new Error(`只能删除未提交的新文件：${file.path}`);
+    const info = await lstat(path.resolve(cwd, file.path)).catch(() => null);
+    if (info?.isDirectory()) throw new Error(`未跟踪的嵌套仓库需要手工处理，不能一键删除：${file.path}`);
   }
   const identities = await Promise.all(files.map((file) => worktreeFileIdentity(cwd, file.path)));
   const present = files.filter((_, index) => identities[index] !== 'missing');

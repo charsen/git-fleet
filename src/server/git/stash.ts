@@ -182,7 +182,11 @@ export async function createStash(
     includeUntracked ? '--untracked-files=all' : '--untracked-files=no',
   ];
   // 预检与 push 用同一份 pathspec：只问「这些文件有没有可备份的改动」。
-  if (scopedPaths) statusArgs.push('--', ...scopedPaths);
+  // 每个路径加 `:(literal)`，否则文件名里的 `*` / `?` / 开头冒号会被 Git 当
+  // pathspec 魔法：一个叫 `:(glob)*` 的文件会把整个工作区都 stash 走。
+  // 不能用全局 --literal-pathspecs：runner 里记过它会破坏 stash --include-untracked。
+  const scopedPathspecs = scopedPaths?.map((relativePath) => `:(literal)${relativePath}`);
+  if (scopedPathspecs) statusArgs.push('--', ...scopedPathspecs);
   const status = await runGit(cwd, statusArgs, gitStatusTimeoutMs);
   if (status.exitCode !== 0) throw new Error(status.stderr || '读取工作区状态失败');
   if (status.stdout.byteLength === 0) throw conflictError(nothingToStash);
@@ -190,7 +194,7 @@ export async function createStash(
   const label = message.trim() || `Moo Fleet backup ${new Date().toISOString()}`;
   const args = ['stash', 'push', '--message', label];
   if (includeUntracked) args.push('--include-untracked');
-  if (scopedPaths) args.push('--', ...scopedPaths);
+  if (scopedPathspecs) args.push('--', ...scopedPathspecs);
   const result = await runGit(cwd, args, 120_000);
   if (result.exitCode !== 0) throw new Error(result.stderr || '创建 Stash 失败');
 

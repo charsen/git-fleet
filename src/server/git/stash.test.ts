@@ -91,6 +91,31 @@ describe('stash management', () => {
     expect(await readFile(path.join(repository, 'untracked-other.txt'), 'utf8')).toBe('leave me\n');
   });
 
+  it('文件名里的 pathspec 魔法只作用于它自己，不会整仓 stash', async () => {
+    const repository = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-stash-magic-'));
+    temporaryDirectories.push(repository);
+    await git(repository, ['init', '--initial-branch=master']);
+    await git(repository, ['config', 'user.name', 'Git Fleet Test']);
+    await git(repository, ['config', 'user.email', 'git-fleet@example.test']);
+    await writeFile(path.join(repository, 'a.txt'), 'a0\n');
+    await writeFile(path.join(repository, 'b.txt'), 'b0\n');
+    await writeFile(path.join(repository, ':(glob)*'), 'magic0\n');
+    await git(repository, ['add', '.']);
+    await git(repository, ['-c', 'commit.gpgSign=false', 'commit', '-m', 'initial']);
+    await writeFile(path.join(repository, 'a.txt'), 'a1\n');
+    await writeFile(path.join(repository, 'b.txt'), 'b1\n');
+    await writeFile(path.join(repository, ':(glob)*'), 'magic1\n');
+
+    const created = await createStash(repository, 'magic path', true, [':(glob)*']);
+
+    expect(created.stat).toContain(':(glob)*');
+    expect(await readFile(path.join(repository, 'a.txt'), 'utf8')).toBe('a1\n');
+    expect(await readFile(path.join(repository, 'b.txt'), 'utf8')).toBe('b1\n');
+    const remaining = await git(repository, ['status', '--porcelain']);
+    expect(remaining).toContain('a.txt');
+    expect(remaining).toContain('b.txt');
+  });
+
   it('reports the source branch and file count for each backup', async () => {
     const repository = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-stash-info-'));
     temporaryDirectories.push(repository);

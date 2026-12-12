@@ -4,7 +4,7 @@ import { conflictError, safetyBlockedError } from '../errors.js';
 import { listBranches } from './branches.js';
 import { gitStatusTimeoutMs, runGit, runGitText } from './runner.js';
 import { repositoryInternalState } from './scanner.js';
-import { createStash } from './stash.js';
+import { createStash, popStash } from './stash.js';
 
 /** 只报告前若干条重叠路径，避免弹窗被长清单撑爆。 */
 const maxReportedConflicts = 20;
@@ -87,6 +87,27 @@ export async function previewBranchMerge(cwd: string, input: MergePreviewRequest
   };
 }
 
+/**
+ * 合并前的 Auto Stash 在「复核失败」时必须回到工作区：复核是为了安全而拒绝，
+ * 不能让用户看到「本地改动会冲突」的提示、工作区却已经变干净、改动躺在 stash 里。
+ * pop 失败时把 stash 名字写进错误，至少还能手动找回。
+ */
+async function restoreMergeStashAndRethrow(
+  cwd: string,
+  stashed: StashEntry | null,
+  error: unknown,
+): Promise<never> {
+  if (!stashed) throw error;
+  const message = error instanceof Error ? error.message : String(error);
+  try {
+    await popStash(cwd, stashed.ref, stashed.hash);
+  } catch (popError) {
+    const reason = popError instanceof Error ? popError.message : '请手动处理';
+    throw new Error(`${message}；合并前的本地改动仍在 ${stashed.ref}，自动恢复失败：${reason}`, { cause: popError });
+  }
+  throw error;
+}
+
 export async function mergeBranch(cwd: string, input: MergeBranchRequest): Promise<{ skipped: boolean; stashed: StashEntry | null }> {
   const preview = await previewBranchMerge(cwd, input);
   if (preview.blocker) throw safetyBlockedError(preview.blocker);
@@ -96,15 +117,20 @@ export async function mergeBranch(cwd: string, input: MergeBranchRequest): Promi
     ? await createStash(cwd, `Moo Fleet 合并前备份 ${input.expectedBranch} ← ${input.source.name}`, input.stashIncludeUntracked)
     : null;
   // Recheck after the relatively expensive history reads, immediately before writing.
-  const latest = await previewBranchMerge(cwd, input);
-  if (latest.blocker) throw safetyBlockedError(latest.blocker);
-  if (latest.conflicting.length > 0) throw safetyBlockedError(conflictBlocker(latest.conflicting));
-  const [branch, head, sourceHead] = await Promise.all([
-    runGitText(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
-    runGitText(cwd, ['rev-parse', '--verify', 'HEAD']),
-    runGitText(cwd, ['rev-parse', '--verify', `refs/${input.source.kind === 'local' ? 'heads' : 'remotes'}/${input.source.name}`]),
-  ]);
-  if (branch !== input.expectedBranch || head !== input.expectedHead || sourceHead !== input.expectedSourceHead) throw conflictError('分支状态已变化，请刷新后重新选择合并');
+  // 这一段任何一条不满足都要先把 Auto Stash 恢复回工作区再拒绝。
+  try {
+    const latest = await previewBranchMerge(cwd, input);
+    if (latest.blocker) throw safetyBlockedError(latest.blocker);
+    if (latest.conflicting.length > 0) throw safetyBlockedError(conflictBlocker(latest.conflicting));
+    const [branch, head, sourceHead] = await Promise.all([
+      runGitText(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
+      runGitText(cwd, ['rev-parse', '--verify', 'HEAD']),
+      runGitText(cwd, ['rev-parse', '--verify', `refs/${input.source.kind === 'local' ? 'heads' : 'remotes'}/${input.source.name}`]),
+    ]);
+    if (branch !== input.expectedBranch || head !== input.expectedHead || sourceHead !== input.expectedSourceHead) throw conflictError('分支状态已变化，请刷新后重新选择合并');
+  } catch (error) {
+    await restoreMergeStashAndRethrow(cwd, stashed, error);
+  }
   const result = await runGit(cwd, [
     '-c', 'merge.autoStash=false', '-c', 'core.editor=true',
     'merge', input.noFastForward ? '--no-ff' : '--ff', '--no-autostash', '--no-squash', '--commit', '--no-edit',

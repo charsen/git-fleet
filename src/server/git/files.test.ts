@@ -397,6 +397,35 @@ describe('file staging and commit flow', () => {
     expect(await readFile(path.join(repositoryPath, 'README.md'), 'utf8')).toBe('second external edit with a different size\n');
   });
 
+  it('允许以 .. 开头但不是上级目录的文件名', async () => {
+    const repositoryPath = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-dotdot-name-'));
+    temporaryDirectories.push(repositoryPath);
+    await git(repositoryPath, ['init', '--initial-branch=master']);
+    await writeFile(path.join(repositoryPath, '..foo'), 'content\n');
+
+    await stageFiles(repositoryPath, ['..foo']);
+    expect(await git(repositoryPath, ['status', '--porcelain'])).toContain('..foo');
+  });
+
+  it('未跟踪的嵌套仓库不会被当成文件移进废纸篓', async () => {
+    const repositoryPath = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-nested-repo-'));
+    temporaryDirectories.push(repositoryPath);
+    await git(repositoryPath, ['init', '--initial-branch=master']);
+    const nested = path.join(repositoryPath, 'nested');
+    await mkdir(nested);
+    await git(nested, ['init', '--initial-branch=master']);
+    await writeFile(path.join(nested, 'work.txt'), 'uncommitted inside\n');
+
+    const entry = (await listRepositoryFiles('nested-repository', repositoryPath))
+      .find((item) => item.path === 'nested/' || item.path === 'nested');
+    expect(entry).toBeDefined();
+    const moveToTrash = vi.fn(async (absolutePath: string) => rm(absolutePath, { recursive: true, force: true }));
+
+    await expect(discardFileChange(repositoryPath, entry!, moveToTrash)).rejects.toThrow('嵌套仓库');
+    expect(moveToTrash).not.toHaveBeenCalled();
+    expect(await readFile(path.join(nested, 'work.txt'), 'utf8')).toBe('uncommitted inside\n');
+  });
+
   it('moves an untracked file through the injected Trash handler and blocks staged files', async () => {
     const repositoryPath = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-trash-'));
     temporaryDirectories.push(repositoryPath);

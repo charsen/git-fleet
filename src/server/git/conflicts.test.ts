@@ -269,6 +269,17 @@ describe('unresolveConflictFile', () => {
     await expect(continueRepositoryOperation(repository)).rejects.toThrow('未解决冲突');
   });
 
+  it('被本地改过的文件不会被 checkout --merge 覆盖', async () => {
+    const { repository } = await conflictFixture('git-fleet-unresolve-local-edit-');
+    // 一个不在冲突范围的文件：先进索引，再改工作区，模拟「解决期间又编辑」。
+    await writeFile(path.join(repository, 'notes.txt'), 'index version\n');
+    await git(repository, ['add', 'notes.txt']);
+    await writeFile(path.join(repository, 'notes.txt'), 'USER EDIT\n');
+
+    await expect(unresolveConflictFile(repository, 'notes.txt')).rejects.toThrow('又被修改');
+    expect(await readFile(path.join(repository, 'notes.txt'), 'utf8')).toBe('USER EDIT\n');
+  });
+
   it('refuses when no operation is in progress', async () => {
     const { root, repository, masterHead } = await conflictFixture('git-fleet-unresolve-idle-');
     await abortRepositoryOperation(repository);

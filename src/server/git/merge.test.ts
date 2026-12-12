@@ -29,6 +29,18 @@ it('previews without changing Git and fast-forwards only the current target', as
   expect(await git(cwd, 'rev-parse', 'feature')).toBe(input.expectedSourceHead);
   const updated = { ...input, expectedHead: input.expectedSourceHead }; expect(await mergeBranch(cwd, updated)).toEqual({ skipped: true, stashed: null });
 });
+it('合并前的自动 Stash 在复核拒绝时回到工作区，而不是被留在 stash 里', async () => {
+  const { cwd, input } = await fixture();
+  // 未跟踪文件与 feature 新增的文件同名：不勾「包含未跟踪」时 stash 收不走它，
+  // 复核仍然会判冲突——这正是旧实现把 tracked 改动留在 stash 里的场景。
+  await writeFile(path.join(cwd, 'feature.txt'), 'untracked collision\n');
+  await writeFile(path.join(cwd, 'base.txt'), 'local edit\n');
+
+  await expect(mergeBranch(cwd, { ...input, stashFirst: true, stashIncludeUntracked: false })).rejects.toThrow();
+  expect(await git(cwd, 'stash', 'list')).toBe('');
+  expect(await readFile(path.join(cwd, 'base.txt'), 'utf8')).toBe('local edit\n');
+});
+
 it.each([false, true])('records two parents for divergent or explicitly non-FF merges (%s)', async (noFastForward) => {
   const { cwd, input } = await fixture(!noFastForward);
   await git(cwd, 'config', 'branch.main.mergeOptions', '--squash --no-commit --autostash');

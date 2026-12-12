@@ -198,6 +198,12 @@ export async function unresolveConflictFile(cwd: string, relativePath: string): 
   await assertOperationInProgress(cwd);
   const before = await unmergedEntries(cwd);
   if (before.some((entry) => entry.path === relativePath)) throw conflictError('该文件仍在冲突中，不需要撤销解决');
+  // checkout --merge 对「不在本次冲突范围」的路径同样会拿索引版本覆盖工作区；
+  // 若该文件在解决之后又被改过（未 add），这里必须先拦住，否则本机修改直接丢。
+  const localEdits = await runGitLiteral(cwd, ['diff', '--name-only', '--', relativePath]);
+  if (localEdits.stdout.toString('utf8').trim()) {
+    throw conflictError('该文件在解决之后又被修改过，撤销解决会覆盖这些修改；请先保存或提交，再重试');
+  }
   const restore = await runGitLiteral(cwd, ['checkout', '--merge', '--', relativePath]);
   if (restore.exitCode !== 0) throw conflictError(`恢复冲突标记失败：${restore.stderr || relativePath}`);
   const after = await unmergedEntries(cwd);
