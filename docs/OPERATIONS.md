@@ -430,6 +430,7 @@ GIT_FLEET_HOME=~/Library/Application Support/Moo Fleet
 | `GIT_FLEET_AI_MODEL` | `deepseek-chat` | 模型名称 |
 | `GIT_FLEET_AI_TIMEOUT_SECONDS` | `60` | AI 超时；代码限制在 5～120 秒 |
 | `GIT_FLEET_LOG_LEVEL` | `info` | Fastify 日志级别；原生 App 固定为 `warn` |
+| `GIT_FLEET_FEEDBACK_BASE_URL` | `https://c.mooeen.com` | 反馈服务地址；与更新服务分开，避免改更新地址时把反馈 Token 带到另一台主机 |
 | `GIT_FLEET_OPERATION_LOG_MAX_BYTES` | `5242880` | 单个操作日志分片上限；代码限制在 256B～100MB |
 | `GIT_FLEET_OPERATION_LOG_RETENTION_DAYS` | `30` | 操作日志保留天数；代码限制在 1～365 天 |
 

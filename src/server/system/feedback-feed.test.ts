@@ -11,7 +11,7 @@ import { feedbackToken, listFeedback, replyFeedback, submitFeedback } from './fe
  * 当前不带 token 也放行，所以这个头缺失**不会报错**，只会等到后台把项目切成强制时
  * 才整片 401——那时代码里已经看不出是哪次改动漏掉的。这些用例守的就是「头在不在」。
  */
-const originalBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
+const originalBase = process.env.GIT_FLEET_FEEDBACK_BASE_URL;
 const originalHome = process.env.GIT_FLEET_DATA_HOME;
 const originalToken = process.env.MOO_FLEET_FEEDBACK_TOKEN;
 
@@ -46,7 +46,7 @@ function headersOf(fetcher: ReturnType<typeof vi.fn>, call = 0): Record<string, 
 beforeEach(async () => {
   dataHome = await mkdtemp(path.join(os.tmpdir(), 'moo-fleet-feedback-'));
   process.env.GIT_FLEET_DATA_HOME = dataHome;
-  process.env.GIT_FLEET_UPDATE_BASE_URL = 'https://feedback.test';
+  process.env.GIT_FLEET_FEEDBACK_BASE_URL = 'https://feedback.test';
   delete process.env.MOO_FLEET_FEEDBACK_TOKEN;
 });
 
@@ -55,13 +55,26 @@ afterEach(async () => {
   await rm(dataHome, { recursive: true, force: true });
 
   for (const [key, value] of [
-    ['GIT_FLEET_UPDATE_BASE_URL', originalBase],
+    ['GIT_FLEET_FEEDBACK_BASE_URL', originalBase],
     ['GIT_FLEET_DATA_HOME', originalHome],
     ['MOO_FLEET_FEEDBACK_TOKEN', originalToken],
   ] as const) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+});
+
+describe('反馈地址', () => {
+  it('只认 GIT_FLEET_FEEDBACK_BASE_URL，不被更新服务地址带走', async () => {
+    process.env.GIT_FLEET_UPDATE_BASE_URL = 'https://update.test';
+    process.env.GIT_FLEET_FEEDBACK_BASE_URL = 'https://feedback.test';
+    const fetcher = vi.fn().mockResolvedValue(json({ feedback: thread() }));
+    vi.stubGlobal('fetch', fetcher);
+
+    await submitFeedback('0.2.2', '一条反馈');
+
+    expect(String(fetcher.mock.calls[0]?.[0])).toContain('https://feedback.test/');
+  });
 });
 
 describe('feedbackToken', () => {

@@ -30,8 +30,14 @@ interface ApiError {
   error?: string | { message?: string };
 }
 
+/**
+ * 反馈服务地址只认自己的变量。
+ *
+ * 曾经复用 `GIT_FLEET_UPDATE_BASE_URL`：把更新服务指向本地/测试服务器时，
+ * 反馈 Token 也会跟着被发到那台机器。两个用途不同的地址不该共用一个开关。
+ */
 function baseUrl(): string {
-  return process.env.GIT_FLEET_UPDATE_BASE_URL ?? 'https://c.mooeen.com';
+  return process.env.GIT_FLEET_FEEDBACK_BASE_URL ?? 'https://c.mooeen.com';
 }
 
 /**
