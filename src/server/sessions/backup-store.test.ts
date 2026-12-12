@@ -56,6 +56,7 @@ describe('backup directory shape', () => {
         now: new Date('2026-07-30T12:00:00.000Z'),
         details,
       })).rejects.toThrow('符号链接');
+      await expect(readBackupMeta(backupPath, 'claude', 'escape-1')).rejects.toThrow('符号链接');
       expect(await readdir(outside)).toEqual([]);
     } finally {
       await rm(outside, { recursive: true, force: true });

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultDarkTheme } from '../../shared/contracts.js';
-import { detectDefaultRoots, migrateProfileDefaults } from './store.js';
+import { detectDefaultRoots, isPathInside, migrateProfileDefaults } from './store.js';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -19,6 +19,20 @@ describe('detectDefaultRoots', () => {
   it('keeps an available default root for existing development installs', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-default-root-'));
     expect(detectDefaultRoots(root)).toEqual({ dev: root });
+  });
+});
+
+describe('isPathInside', () => {
+  const root = path.join(os.tmpdir(), 'fleet-path-root');
+
+  it('接受子路径与以 .. 开头的合法名字，拒绝真正的上级路径', () => {
+    expect(isPathInside(root, root)).toBe(true);
+    expect(isPathInside(root, path.join(root, 'sub', 'file'))).toBe(true);
+    expect(isPathInside(root, path.join(root, '..foo'))).toBe(true);
+    expect(isPathInside(root, path.join(root, 'sub', '..bar'))).toBe(true);
+    expect(isPathInside(root, path.join(root, '..'))).toBe(false);
+    expect(isPathInside(root, path.dirname(root))).toBe(false);
+    expect(isPathInside(root, path.join(root, 'sub', '..', '..'))).toBe(false);
   });
 });
 

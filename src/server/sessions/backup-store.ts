@@ -276,6 +276,7 @@ export async function readBackupMeta(
   provider: SessionProvider,
   providerSessionId: string,
 ): Promise<BackupSessionMeta | null> {
+  await assertSessionsDirectorySafe(backupPath);
   const raw = await readIfExists(metaPath(backupPath, provider, providerSessionId));
   if (!raw) return null;
   const parsed = backupSessionMetaSchema.safeParse(JSON.parse(raw));
