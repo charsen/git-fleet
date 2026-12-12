@@ -22,11 +22,27 @@ export const PARENT_WATCH_INTERVAL_MS = 2_000;
 export const shouldWatchParent = (ppid: number, env: NodeJS.ProcessEnv = process.env): boolean =>
   env.MOO_FLEET_PARENT_WATCH !== '0' && ppid > 1;
 
+/** 只探测进程是否存在：0 号信号不投递任何信号，EPERM 说明进程还在（只是没权限）。 */
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 export interface ParentWatchOptions {
   /** 启动时的 ppid，默认读 `process.ppid`。测试用来固定起点。 */
   readonly initialPpid?: number;
   /** 当前 ppid，默认读 `process.ppid`。测试用来模拟父进程消失。 */
   readonly readPpid?: () => number;
+  /**
+   * 该平台不会重新收养子进程（Windows 的 ppid 是创建时快照，父进程死后不变），
+   * 只能靠「父进程是否还存在」判断。默认按平台决定，测试可强制。
+   */
+  readonly parentPidStable?: boolean;
+  readonly isParentAlive?: (pid: number) => boolean;
   /** 父进程消失时调用；只会调用一次。 */
   readonly onParentGone: () => void;
   readonly intervalMs?: number;
@@ -38,6 +54,8 @@ export const startParentWatch = (options: ParentWatchOptions): (() => void) => {
   if (!shouldWatchParent(initialPpid)) return () => {};
 
   const readPpid = options.readPpid ?? (() => process.ppid);
+  const pidStable = options.parentPidStable ?? process.platform === 'win32';
+  const isParentAlive = options.isParentAlive ?? isProcessAlive;
   let timer: NodeJS.Timeout | undefined;
 
   const stop = (): void => {
@@ -46,7 +64,11 @@ export const startParentWatch = (options: ParentWatchOptions): (() => void) => {
   };
 
   timer = setInterval(() => {
-    if (readPpid() === initialPpid) return;
+    const ppidChanged = readPpid() !== initialPpid;
+    // Windows 上父进程死后 ppid 不变（不是被收养，而是创建时快照），
+    // 只能额外探测父进程是否还存在；否则强退外壳会留下永久孤儿后端。
+    const parentGone = ppidChanged || (pidStable && !isParentAlive(initialPpid));
+    if (!parentGone) return;
     // 先停表再回调：回调里可能又触发一轮关闭流程，重复调用没有意义。
     stop();
     options.onParentGone();

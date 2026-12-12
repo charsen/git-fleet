@@ -67,6 +67,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 同一份数据目录只能有一个后端在写；Electron 壳有 single-instance lock，
+        // macOS 壳这里补上运行时检查（直接执行 bundle 可执行文件也能拦住）。
+        if let bundleId = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).count > 1 {
+            presentFatalError("已经有一个 Moo Fleet 在运行。请从 Dock 切回那个窗口，或退出后再启动。", title: "Moo Fleet 已在运行")
+            return
+        }
         do {
             // 先按配置里的主题上色，再建窗口：顺序反了会先闪一帧默认主题的深蓝。
             if let support = try? applicationSupportDirectory() {
@@ -423,11 +430,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             guard process.terminationStatus != 0 else { return }
             let diagnostic = "本地服务异常退出：status=\(process.terminationStatus), reason=\(process.terminationReason.rawValue)"
             DispatchQueue.main.async {
-                self?.backendFailureMessage = diagnostic
-                self?.appendBackendLog(diagnostic)
-                if self?.window?.isVisible == true {
-                    self?.presentFatalError("\(diagnostic)，请查看 \(logURL.path)", title: "Moo Fleet 运行异常")
-                }
+                guard let self else { return }
+                self.backendFailureMessage = diagnostic
+                self.appendBackendLog(diagnostic)
+                // 关闭按钮只是收起窗口，后端正是在这个状态被保活；如果它此时崩了，
+                // 只写日志会让用户重新打开时面对一个死掉的后端。先把窗口叫出来再报错。
+                self.showMainWindow(nil)
+                self.presentFatalError("\(diagnostic)，请查看 \(logURL.path)", title: "Moo Fleet 运行异常")
             }
         }
         do {
@@ -455,7 +464,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         process.terminationHandler = nil
         if process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            // 不能无限期 waitUntilExit：后端事件循环卡死时 ⌘Q 会一直 beachball。
+            let deadline = Date().addingTimeInterval(3)
+            while process.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
         }
         if let outputPipe = backendOutputPipe {
             outputPipe.fileHandleForReading.readabilityHandler = nil
@@ -482,8 +498,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         let url = URL(string: "http://127.0.0.1:\(port)/api/health")!
-        URLSession.shared.dataTask(with: url) { [weak self] _, response, _ in
-            if (response as? HTTPURLResponse)?.statusCode == 200 {
+        var request = URLRequest(url: url)
+        // 「已监听但不应答」不能把 80 次尝试拖成几分钟；单次 2 秒必须放弃。
+        request.timeoutInterval = 2
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200,
+               let data,
+               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               payload["name"] as? String == "moo-fleet" {
                 DispatchQueue.main.async {
                     self?.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
                 }

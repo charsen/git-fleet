@@ -13,11 +13,22 @@ import { startParentWatch } from './parent-watch.js';
 async function main(): Promise<void> {
   const host = process.env.GIT_FLEET_HOST ?? '127.0.0.1';
   const port = Number(process.env.GIT_FLEET_PORT ?? 8787);
+
+  // 看护必须在 buildApp 之前装上：外壳在「窗口还没出来」时被强退，正是用户最常
+  // 强制结束的时刻；等初始化跑完再装，这段窗口里的子进程会永久变成孤儿。
+  let shutdown: (() => Promise<void>) | null = null;
+  startParentWatch({
+    onParentGone: () => {
+      if (shutdown) void shutdown();
+      else process.exit(0);
+    },
+  });
+
   const app = await buildApp();
   await app.listen({ host, port });
 
   let shuttingDown = false;
-  const shutdown = async (): Promise<void> => {
+  shutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     terminateActiveGitProcesses();
@@ -30,12 +41,8 @@ async function main(): Promise<void> {
       process.exit(0);
     }
   };
-  process.once('SIGTERM', () => void shutdown());
-  process.once('SIGINT', () => void shutdown());
-
-  // 外壳正常退出会发 SIGTERM，但被 SIGKILL 或崩溃时这里收不到任何信号 ——
-  // 只能靠自查父进程兜底，否则后端会带着随机端口一直挂着，谁也看不见。
-  startParentWatch({ onParentGone: () => void shutdown() });
+  process.once('SIGTERM', () => void shutdown?.());
+  process.once('SIGINT', () => void shutdown?.());
 }
 
 main().catch((error) => {

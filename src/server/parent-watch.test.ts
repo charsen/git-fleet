@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PARENT_WATCH_INTERVAL_MS, shouldWatchParent, startParentWatch } from './parent-watch.js';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { PARENT_WATCH_INTERVAL_MS, isProcessAlive, shouldWatchParent, startParentWatch } from './parent-watch.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -46,6 +48,33 @@ describe('startParentWatch', () => {
     startParentWatch({ initialPpid: 900, readPpid: () => 900, onParentGone });
     vi.advanceTimersByTime(PARENT_WATCH_INTERVAL_MS * 10);
     expect(onParentGone).not.toHaveBeenCalled();
+  });
+
+  it('Windows 语义下用「父进程是否还存在」兜底（ppid 不变）', () => {
+    vi.useFakeTimers();
+    let alive = true;
+    const onParentGone = vi.fn();
+    startParentWatch({
+      initialPpid: 900,
+      readPpid: () => 900,
+      parentPidStable: true,
+      isParentAlive: () => alive,
+      onParentGone,
+    });
+
+    vi.advanceTimersByTime(PARENT_WATCH_INTERVAL_MS * 3);
+    expect(onParentGone).not.toHaveBeenCalled();
+
+    alive = false;
+    vi.advanceTimersByTime(PARENT_WATCH_INTERVAL_MS);
+    expect(onParentGone).toHaveBeenCalledTimes(1);
+  });
+
+  it('isProcessAlive 能区分存活与已退出的进程', async () => {
+    expect(isProcessAlive(process.pid)).toBe(true);
+    const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+    await once(child, 'exit');
+    expect(isProcessAlive(child.pid ?? 0)).toBe(false);
   });
 
   it('停止后不再触发', () => {

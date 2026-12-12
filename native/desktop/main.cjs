@@ -36,6 +36,8 @@ const PORT_ATTEMPTS = 100;
 
 const HEALTH_ATTEMPTS = 80;
 const HEALTH_INTERVAL_MS = 100;
+/** 单次健康检查必须有上限：服务端「已监听但不应答」时不能让窗口空等几分钟。 */
+const HEALTH_REQUEST_TIMEOUT_MS = 2000;
 
 const LOG_MAX_BYTES = 5 * 1024 * 1024;
 const LOG_FILE_NAME = 'moo-fleet.log';
@@ -186,7 +188,13 @@ function backendPath() {
 function startBackend(port, appRoot) {
   const serverPath = path.join(appRoot, 'dist', 'server', 'index.cjs');
   const support = dataHome();
-  fs.mkdirSync(support, { recursive: true });
+  // 与 macOS 壳一致：数据目录 0700（配置/日志各自还会再收紧）。
+  fs.mkdirSync(support, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(support, 0o700);
+  } catch {
+    /* 盘不支持权限位时保持原样 */
+  }
 
   backendLogPath = path.join(support, LOG_FILE_NAME);
   backendLog = createRotatingLogWriter(backendLogPath);
@@ -236,40 +244,51 @@ function startBackend(port, appRoot) {
 function stopBackend() {
   const child = backend;
   backend = null;
-  if (child) {
-    child.removeAllListeners('exit');
-    if (child.exitCode === null && child.signalCode === null) {
-      if (process.platform === 'win32') {
-        // Windows 没有真正的 SIGTERM，Node 的 kill 只会杀掉自己一层。
-        // 用 taskkill /T 把整棵进程树（含 git 子进程）一起收掉。
+  if (!child) return Promise.resolve();
+
+  child.removeAllListeners('exit');
+  const exited = new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    child.once('exit', () => resolve());
+    // 极端情况下 exit 事件也可能不来；兜底避免退出流程永远挂着。
+    setTimeout(resolve, SHUTDOWN_GRACE_MS + 1000).unref?.();
+  });
+
+  if (child.exitCode === null && child.signalCode === null) {
+    if (process.platform === 'win32') {
+      // Windows 没有真正的 SIGTERM，Node 的 kill 只会杀掉自己一层。
+      // 用 taskkill /T 把整棵进程树（含 git 子进程）一起收掉。
+      try {
+        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      } catch {
         try {
-          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-        } catch {
-          try {
-            child.kill();
-          } catch {
-            /* 进程可能已经没了 */
-          }
-        }
-      } else {
-        try {
-          child.kill('SIGTERM');
+          child.kill();
         } catch {
           /* 进程可能已经没了 */
         }
-        const forceKill = setTimeout(() => {
-          try {
-            if (child.exitCode === null) child.kill('SIGKILL');
-          } catch {
-            /* 已经退出 */
-          }
-        }, SHUTDOWN_GRACE_MS);
-        forceKill.unref?.();
+      }
+    } else {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        /* 进程可能已经没了 */
       }
     }
+    // 宽限后仍未退出就强杀。这里不能 unref：退出流程正在等它。
+    setTimeout(() => {
+      try {
+        if (child.exitCode === null) child.kill('SIGKILL');
+      } catch {
+        /* 已经退出 */
+      }
+    }, SHUTDOWN_GRACE_MS);
   }
   backendLog?.close();
   backendLog = null;
+  return exited;
 }
 
 // ---------------------------------------------------------------- 窗口
@@ -314,6 +333,10 @@ function createWindow() {
   });
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
+  // 兜底：某些 Linux 环境不会触发 ready-to-show，窗口不能永远隐藏。
+  const showFallback = setTimeout(() => mainWindow?.show(), 8000);
+  showFallback.unref?.();
+  mainWindow.once('closed', () => clearTimeout(showFallback));
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -352,9 +375,12 @@ function waitForBackend(port, attemptsRemaining) {
     return;
   }
 
-  fetch(`http://127.0.0.1:${port}/api/health`)
-    .then((response) => {
+  fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(HEALTH_REQUEST_TIMEOUT_MS) })
+    .then(async (response) => {
       if (!response.ok) throw new Error(`health ${response.status}`);
+      // 端口是「先探测后 bind」，中间可能被别人抢走；只认自家健康响应的身份。
+      const payload = await response.json().catch(() => null);
+      if (payload?.name !== 'moo-fleet') throw new Error('health identity mismatch');
       if (!mainWindow || mainWindow.isDestroyed()) return;
       return mainWindow.loadURL(`http://127.0.0.1:${port}/`);
     })
@@ -393,7 +419,14 @@ if (!app.requestSingleInstanceLock()) {
     app.quit();
   });
 
-  app.on('before-quit', () => {
-    stopBackend();
+  let quitInProgress = false;
+  app.on('before-quit', (event) => {
+    if (quitInProgress) return;
+    quitInProgress = true;
+    if (!backend) return;
+    // 等后端真正退出（或宽限后强杀）再退出；否则 Electron 先死，
+    // 定时器随之消失，SIGKILL 永远发不出去。
+    event.preventDefault();
+    void stopBackend().finally(() => app.quit());
   });
 }

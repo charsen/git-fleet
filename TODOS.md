@@ -571,3 +571,15 @@
 - [x] **旧版本安装包不清理**（2026-12-13 已完成）：下载成功后只保留最近 3 个安装包，`.part` 在开始下载前清空。
 - [x] **更新路由零测试**（2026-12-13 已完成）：新增 `update-api.test.ts`，覆盖状态只读、匿名写 403、非白名单 400、未下载打开 409。
 - [x] **没有发送 `current_build`**（2026-12-13 已完成）：按 `major*10000 + minor*100 + patch` 计算（与 mac 打包脚本写 CFBundleVersion 的公式一致）并随检查请求发送；版本号带后缀时退回该公式。
+
+## 原生壳审查（2026-12-13）
+
+- [x] **父进程看护装得太晚**：现在 `native-entry` 在 `buildApp` 之前就装上，启动窗口期被强退也能收尸。
+- [x] **Windows 强退留永久孤儿**：Windows 的 ppid 是创建快照、父死不变；看护增加「父进程是否还存在」探测（`kill(pid, 0)`）。
+- [x] **Electron 的 SIGKILL 永远发不出去**：`before-quit` 现在阻止退出并等后端真正结束（宽限 3 秒后强杀），再 `app.quit()`。
+- [x] **macOS 窗口收起时后端崩溃静默**：崩溃处理先显示窗口再弹错误。
+- [x] **macOS 退出可能永久卡住**：`terminate` 后最多等 3 秒，仍在跑就 `SIGKILL`。
+- [x] **macOS 没有单实例保护**：Info.plist 加 `LSMultipleInstancesProhibited`，启动时再查同 bundle 实例。
+- [x] **Electron 数据目录权限**：创建时 0700 并 chmod。
+- [x] **健康检查无单次超时、不校验身份**：两个壳都限制单次 2 秒并核对 `name === "moo-fleet"`；Electron 补 `ready-to-show` 兜底。
+- [ ] **macOS 崩溃弹窗与启动重试可能叠两层**：`presentFatalError` 没做去重，崩溃回调与 `waitForBackend` 可能各弹一次。
