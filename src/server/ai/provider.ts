@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { AiCommitPolicy, CommitPreview, CommitSuggestion, RepositoryConfig } from '../../shared/contracts.js';
 import { appRoot } from '../config/store.js';
 import { hasSensitivePath, redactPatch } from '../git/files.js';
+import { readBodyCapped, ResponseBodyTooLargeError } from '../system/http-body.js';
 import { runGitText } from '../git/runner.js';
 
 const deepSeekTokenPath = path.join(appRoot, 'deepseek_token');
@@ -20,23 +21,15 @@ function apiKeyLooksValid(key: string): boolean {
 const maxAiResponseBytes = 2 * 1024 * 1024;
 
 async function readJsonCapped(response: Response, maxBytes: number): Promise<unknown> {
-  if (!response.body) throw new AiRequestError('AI 返回内容无法读取');
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new AiRequestError('AI 返回内容过大');
-    }
-    chunks.push(value);
+  let raw: string;
+  try {
+    raw = await readBodyCapped(response, maxBytes);
+  } catch (error) {
+    if (error instanceof ResponseBodyTooLargeError) throw new AiRequestError('AI 返回内容过大');
+    throw error;
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(raw);
   } catch {
     throw new AiRequestError('AI 返回内容不是合法 JSON');
   }

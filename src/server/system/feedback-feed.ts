@@ -1,6 +1,9 @@
+import { readBodyCapped, ResponseBodyTooLargeError } from './http-body.js';
 import { installId } from './release-feed.js';
 
 const REQUEST_TIMEOUT_MS = 8_000;
+/** 反馈是小型 JSON；异常端点返回超大体时按失败处理，不把整段读进内存。 */
+const MAX_FEEDBACK_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 export interface FeedbackMessage {
   id: string;
@@ -71,7 +74,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const payload = (await response.json().catch(() => ({}))) as T & ApiError;
+  let raw: string;
+  try {
+    raw = await readBodyCapped(response, MAX_FEEDBACK_RESPONSE_BYTES);
+  } catch (error) {
+    if (error instanceof ResponseBodyTooLargeError) {
+      throw new Error('反馈服务返回内容过大', { cause: error });
+    }
+    throw error;
+  }
+  let payload: T & ApiError = {} as T & ApiError;
+  try {
+    payload = JSON.parse(raw) as T & ApiError;
+  } catch {
+    // 空响应或非 JSON：交给下面的状态码/错误字段处理。
+  }
   if (!response.ok || (payload as { ok?: boolean }).ok === false) {
     const failure = typeof payload.error === 'string' ? payload.error : payload.error?.message;
     throw new Error(failure || `反馈服务返回 ${response.status}`);

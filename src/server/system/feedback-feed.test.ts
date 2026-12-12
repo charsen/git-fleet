@@ -64,6 +64,14 @@ afterEach(async () => {
   }
 });
 
+describe('反馈响应大小', () => {
+  it('超过上限时报错，不把整段读进内存', async () => {
+    process.env.GIT_FLEET_FEEDBACK_BASE_URL = 'https://feedback.test';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x'.repeat(2 * 1024 * 1024 + 32), { status: 200 })));
+    await expect(listFeedback()).rejects.toThrow('反馈服务返回内容过大');
+  });
+});
+
 describe('反馈地址', () => {
   it('只认 GIT_FLEET_FEEDBACK_BASE_URL，不被更新服务地址带走', async () => {
     process.env.GIT_FLEET_UPDATE_BASE_URL = 'https://update.test';
