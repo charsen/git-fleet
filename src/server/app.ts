@@ -476,7 +476,9 @@ export async function buildApp() {
   const requestedLogLevel = process.env.GIT_FLEET_LOG_LEVEL ?? 'info';
   const supportedLogLevels = new Set(['silent', 'fatal', 'error', 'warn', 'info', 'debug', 'trace']);
   const logLevel = process.env.NODE_ENV === 'test' ? 'silent' : supportedLogLevels.has(requestedLogLevel) ? requestedLogLevel : 'info';
-  const app = Fastify({ logger: { level: logLevel } });
+  // 请求体上限写死并显式说明：本机 API 的 JSON 都很小，1 MB 足够；
+  // 显式限制也能挡住「超大集合」类解析放大（zod 等依赖曾有类似公告）。
+  const app = Fastify({ logger: { level: logLevel }, bodyLimit: 1024 * 1024 });
   const activeEventStreams = new Set<ServerResponse>();
   app.addHook('preClose', () => {
     for (const response of activeEventStreams) response.destroy();

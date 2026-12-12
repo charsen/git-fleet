@@ -589,3 +589,9 @@
 
 - [x] **反馈 Token 会被更新服务地址带走**：反馈地址独立为 `GIT_FLEET_FEEDBACK_BASE_URL`，不再复用 `GIT_FLEET_UPDATE_BASE_URL`；文档补变量说明，测试断言两者互不影响。
 - [x] **反馈响应没有大小上限**（2026-12-13 已完成）：抽出 `readBodyCapped`（2 MB）供 AI 与反馈共用，超限中止并报「内容过大」。
+
+## 依赖审计（2026-12-13）
+
+- [x] **请求体上限显式化**：Fastify `bodyLimit` 固定 1 MB 并补路由测试（超限 413），不再依赖框架默认值。
+- [ ] **zod 3.25.76 命中 GHSA-mrhx-c7xc-m3w5**（"oversized constrained collections" 内存放大，修复在 zod 4.6.6+）：升级 zod 4 是破坏性变更，需要单独一轮迁移；当前 API 仅 loopback、有 token 与 1 MB 请求体上限，利用面受限。
+- [ ] **glob / minimatch 中危**（来自 `@fastify/static` 与 `eslint` 的传递依赖）：`npm audit fix` 会跨大版本，暂不自动升级；待上游放宽或安排一次依赖升级。
