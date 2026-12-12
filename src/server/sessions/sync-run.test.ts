@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -240,6 +240,36 @@ describe('runSessionSync', () => {
     const content = await readFile(localPath, 'utf8');
     expect(content).toContain('第一条');
     expect(content).not.toContain('B 机续写');
+  });
+
+  it('项目位置变了以后仍写回已配对的旧文件，不会再多出一份', async () => {
+    const a = await makeMachine('a');
+    const b = await makeMachine('b');
+    await writeLocalSession(a, 'session-1', [line('第一条')]);
+    await runSessionSync(a.options());
+    await runSessionSync(b.options());
+    await writeLocalSession(b, 'session-1', [line('第一条'), line('B 机续写')]);
+    await runSessionSync(b.options());
+
+    // A 的项目换了位置：远端相同（projectId 不变），但 projectPaths 现在指向新目录。
+    const movedRoot = path.join(workspace, 'moved', 'project');
+    await mkdir(movedRoot, { recursive: true });
+    await runGitText(movedRoot, ['init', '--initial-branch=main']);
+    await runGitText(movedRoot, ['remote', 'add', 'origin', 'https://example.test/acme/project.git']);
+    const movedPath = await realpath(movedRoot);
+    const movedOptions = () => ({
+      ...a.options(),
+      repositories: repositoriesFor(movedPath, true),
+    });
+
+    const oldPath = claudeSessionPath(a, 'session-1');
+    const result = await runSessionSync(movedOptions());
+
+    expect(result.restored).toBe(1);
+    expect(await readFile(oldPath, 'utf8')).toContain('B 机续写');
+    // 旧实现会按新项目路径再写一份；这里不能出现第二个文件。
+    const newPath = path.join(a.claudeHome, 'projects', encodeClaudeProjectPath(movedPath), 'session-1.jsonl');
+    await expect(access(newPath)).rejects.toThrow();
   });
 
   it('本机最后一行还没写完时不会用备份整文件覆盖', async () => {

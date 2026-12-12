@@ -250,9 +250,23 @@ async function backupFromLocal(
   });
 }
 
-/** 把备份里的会话写回本机；无法确定落点时返回 false 并记一条说明。 */
-async function restoreToLocal(context: SyncContext, meta: BackupSessionMeta, content: string): Promise<boolean> {
-  const target = restoreTargetPath(context, meta);
+/**
+ * 把备份里的会话写回本机；无法确定落点时返回 false 并记一条说明。
+ *
+ * 已经配对到本机文件时优先写回它自己的路径：按项目身份重算目录名在 symlink /
+ * 路径编码不一致时会算出另一个名字，结果本机多出一份同 id 的文件，原文件永远
+ * 不更新、每次同步都报「恢复 1 条」。
+ */
+async function restoreToLocal(
+  context: SyncContext,
+  meta: BackupSessionMeta,
+  content: string,
+  pairedLocalPath: string | null = null,
+): Promise<boolean> {
+  const preferred = pairedLocalPath && isPathInside(context.providerRoots[meta.provider], pairedLocalPath)
+    ? pairedLocalPath
+    : null;
+  const target = preferred ?? restoreTargetPath(context, meta);
   if (!target) {
     context.notes.push(`${meta.title ?? meta.providerSessionId}：备份里没有足够信息确定本机位置，已跳过`);
     return false;
@@ -512,7 +526,7 @@ async function syncWithinLock(options: SessionSyncOptions): Promise<SessionSyncR
               break;
             }
           }
-          if (await restoreToLocal(context, pair.meta, content)) restored += 1;
+          if (await restoreToLocal(context, pair.meta, content, pair.local?.sourcePath ?? null)) restored += 1;
           break;
         }
         case 'ask':

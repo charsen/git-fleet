@@ -168,26 +168,40 @@ export async function writeBackupSession(input: WriteBackupSessionInput): Promis
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   // provider 正在写最后一行时，只备份到上一个换行为止。
   const wholeFile = input.sourcePath ? await endsWithNewline(input.sourcePath) : false;
-  const content = input.sourcePath && !wholeFile
-    ? completeContent(await readFile(input.sourcePath, 'utf8'))
-    : completeContent(input.content ?? '');
-  const snapshot = input.sourcePath && wholeFile
-    ? await fileDigest(input.sourcePath)
-    : transcriptSnapshot(content);
+  let written: { sha256: string; bytes: number };
+  if (input.sourcePath && wholeFile) {
+    const snapshot = await fileDigest(input.sourcePath);
+    await copyFile(input.sourcePath, target);
+    // copyFile 不是原子快照：provider 可能在「算摘要」和「拷贝」之间又追加一行，
+    // 那样备份里会出现 meta 没描述的一段、甚至半行。拷贝完重新算一遍，不一致就
+    // 退回「读到最后一个换行」的完整内容写入，保证原文与 meta 始终描述同一份字节。
+    const copied = await fileDigest(target);
+    if (copied.sha256 === snapshot.sha256 && copied.bytes === snapshot.bytes) {
+      written = snapshot;
+    } else {
+      const content = completeContent(await readFile(input.sourcePath, 'utf8'));
+      written = transcriptSnapshot(content);
+      await writeAtomic(target, content);
+    }
+  } else {
+    const content = input.sourcePath && !wholeFile
+      ? completeContent(await readFile(input.sourcePath, 'utf8'))
+      : completeContent(input.content ?? '');
+    written = transcriptSnapshot(content);
+    await writeAtomic(target, content);
+  }
   const meta = backupSessionMetaSchema.parse({
     schemaVersion: 1,
     provider: input.provider,
     providerSessionId: input.providerSessionId,
     ...input.details,
-    bytes: snapshot.bytes,
-    sha256: snapshot.sha256,
+    bytes: written.bytes,
+    sha256: written.sha256,
     device: input.device,
     updatedAt: input.now.toISOString(),
     deleted: false,
     deletedAt: null,
   } satisfies BackupSessionMeta);
-  if (input.sourcePath && wholeFile) await copyFile(input.sourcePath, target);
-  else await writeAtomic(target, content);
   await writeAtomic(metaPath(input.backupPath, input.provider, input.providerSessionId), `${JSON.stringify(meta, null, 2)}\n`);
   return meta;
 }
