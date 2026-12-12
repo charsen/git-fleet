@@ -69,6 +69,29 @@ export function sanitizeUpdateFileName(rawPathname: string): string {
   return cleaned || 'moo-fleet-update';
 }
 
+/** 每个版本一个文件名，跨版本会持续增长；只保留最近几个，避免 Application Support 无限膨胀。 */
+export async function pruneUpdateDirectory(directory: string, keep = 3): Promise<string[]> {
+  const names = await readdir(directory).catch(() => [] as string[]);
+  const files = await Promise.all(names.map(async (name) => {
+    if (name.endsWith('.part')) return null;
+    const info = await stat(path.join(directory, name)).catch(() => null);
+    return info?.isFile() ? { name, mtime: info.mtimeMs } : null;
+  }));
+  const keepers = new Set(
+    files.filter((entry): entry is { name: string; mtime: number } => entry !== null)
+      .sort((left, right) => right.mtime - left.mtime)
+      .slice(0, keep)
+      .map((entry) => entry.name),
+  );
+  const removed: string[] = [];
+  for (const entry of files) {
+    if (!entry || keepers.has(entry.name)) continue;
+    await rm(path.join(directory, entry.name), { force: true }).catch(() => undefined);
+    removed.push(entry.name);
+  }
+  return removed;
+}
+
 let state: UpdateDownloadStatus = {
   status: 'idle',
   receivedBytes: 0,
@@ -153,6 +176,7 @@ async function runDownload(
     }
     await rm(finalDestination, { force: true }).catch(() => undefined);
     await rename(temporary, finalDestination);
+    await pruneUpdateDirectory(path.dirname(finalDestination)).catch(() => undefined);
     state = {
       ...state,
       status: 'done',

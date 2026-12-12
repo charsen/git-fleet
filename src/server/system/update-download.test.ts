@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isAllowedUpdateUrl, openDownloadedUpdate, sanitizeUpdateFileName, startUpdateDownload, updateDownloadStatus } from './update-download.js';
+import { isAllowedUpdateUrl, openDownloadedUpdate, pruneUpdateDirectory, sanitizeUpdateFileName, startUpdateDownload, updateDownloadStatus } from './update-download.js';
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -39,6 +39,23 @@ describe('isAllowedUpdateUrl', () => {
       if (prev === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
       else process.env.GIT_FLEET_UPDATE_BASE_URL = prev;
     }
+  });
+});
+
+describe('pruneUpdateDirectory', () => {
+  it('只保留最近 3 个安装包，旧版本删除', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'mf-update-prune-'));
+    temporary.push(dir);
+    for (let index = 0; index < 4; index += 1) {
+      const file = path.join(dir, `Moo-Fleet-0.2.${index}.dmg`);
+      await writeFile(file, 'x');
+      const at = new Date(2026, 0, index + 1);
+      await utimes(file, at, at);
+    }
+    const removed = await pruneUpdateDirectory(dir, 3);
+    expect(removed).toEqual(['Moo-Fleet-0.2.0.dmg']);
+    await expect(access(path.join(dir, 'Moo-Fleet-0.2.0.dmg'))).rejects.toThrow();
+    await expect(access(path.join(dir, 'Moo-Fleet-0.2.3.dmg'))).resolves.toBeUndefined();
   });
 });
 
