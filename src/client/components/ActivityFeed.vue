@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Component } from 'vue';
 import type {
+  ActivityCommitItem,
   ActivityAuthorMode,
   ActivityCommitGroupEvent,
   ActivityFeedData,
@@ -83,6 +84,15 @@ const emit = defineEmits<{
   'load-more': [];
   'retry': [];
   'open-repository': [repositoryId: string];
+  /** 点某一条提交：右侧抽屉展示这次提交的文件与补丁 */
+  'open-commit': [target: {
+    repositoryId: string;
+    repositoryName: string;
+    hash: string;
+    subject: string;
+    authorName: string;
+    at: string;
+  }];
 }>();
 
 /** 一屏卡片先露 3 条提交，其余展开；长列表也不至于把时间线撑成一条瀑布。 */
@@ -127,10 +137,24 @@ const emptyHint = computed(() => {
   return '有新提交，或者在这里做过推送、合并、建分支，就会出现在时间线上。';
 });
 
-/** 拖选提交标题/哈希后松手也会派发 click：有选区时不要顺带打开仓库。 */
+/** 拖选提交标题/哈希后松手也会派发 click：有选区时不要顺带打开仓库或提交详情。 */
 function openCard(event: MouseEvent, repositoryId: string): void {
   if (hasActiveSelectionWithin(event.currentTarget as Element | null)) return;
   emit('open-repository', repositoryId);
+}
+
+/** 点提交行看这一次提交的详情；整张卡的空隙仍然打开仓库。 */
+function openCommit(event: MouseEvent, group: ActivityCommitGroupEvent, commit: ActivityCommitItem): void {
+  if (hasActiveSelectionWithin(event.currentTarget as Element | null)) return;
+  event.stopPropagation();
+  emit('open-commit', {
+    repositoryId: group.repositoryId,
+    repositoryName: group.repositoryName,
+    hash: commit.hash,
+    subject: commit.subject,
+    authorName: group.authorName,
+    at: commit.at,
+  });
 }
 
 function toggle(id: string): void {
@@ -380,7 +404,13 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
                     <time class="activity-time" :datetime="event.at" :title="absoluteTime(event.at)">{{ timeLabel(event.at) }}</time>
                   </header>
                   <ul class="activity-commits">
-                    <li v-for="commit in commitRows(event)" :key="commit.hash" class="activity-commit">
+                    <li
+                      v-for="commit in commitRows(event)"
+                      :key="commit.hash"
+                      class="activity-commit"
+                      title="查看这次提交"
+                      @click.stop="openCommit($event, event, commit)"
+                    >
                       <code class="activity-hash" :title="commit.hash">{{ shortHash(commit.hash) }}</code>
                       <span class="activity-subject">{{ commit.subject || '（无提交说明）' }}</span>
                       <span v-for="reference in commitRefs(commit)" :key="reference" class="activity-ref">{{ reference }}</span>
@@ -899,7 +929,15 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
   display: flex;
   align-items: baseline;
   gap: 7px;
+  /* 提交行本身就是「看这次提交」的入口：给一点内缩与可点反馈，和卡片其它区域区分开 */
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
 }
+
+.activity-commit:hover { background: var(--color-surface-hover); }
+.activity-commit:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 1px; }
 
 .activity-hash {
   flex: none;

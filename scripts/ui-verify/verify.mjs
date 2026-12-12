@@ -2498,23 +2498,58 @@ await runGroup(
 await ev(`[...document.querySelectorAll('.activity-author button')].find((button) => button.textContent.includes('全部作者')).click()`);
 await sleep(700);
 
-// 点卡片打开仓库抽屉；Esc 关闭。
-const activityCardClicked = await ev(`(() => {
-  const card = document.querySelector('.activity-card--commit') ?? document.querySelector('.activity-card');
-  if (!card) return false;
-  card.click();
-  return true;
+// 点提交行 → 右侧抽屉展示这一次提交；点仓库名/卡片空隙仍然进仓库。Esc 关闭。
+const activityCommitClicked = await ev(`(() => {
+  const row = document.querySelector('.activity-card--commit .activity-commit');
+  if (!row) return null;
+  const hash = row.querySelector('.activity-hash')?.textContent.trim() ?? '';
+  row.click();
+  return hash;
 })()`);
-await sleep(700);
-const activityDrawerOpen = await ev(`!!document.querySelector('.repo-workspace-shell')`);
+await sleep(900);
+const commitDrawer = JSON.parse(await ev(`JSON.stringify({
+  commit: !!document.querySelector('.activity-commit-drawer'),
+  repo: !!document.querySelector('.repo-workspace-shell'),
+  hash: document.querySelector('.activity-commit-drawer .commit-hash')?.textContent.trim() ?? '',
+  stat: document.querySelector('.activity-commit-drawer .commit-drawer-stat')?.textContent.trim() ?? '',
+  files: document.querySelectorAll('.activity-commit-drawer .commit-file').length,
+  diffs: document.querySelectorAll('.activity-commit-drawer .diff-view, .activity-commit-drawer .diff-binary').length,
+  title: document.querySelector('.activity-commit-drawer .commit-drawer-title')?.textContent.trim() ?? '',
+})`));
+await shot('18-activity-commit-drawer.png');
 await pressEsc();
 await sleep(400);
-const activityDrawerClosed = await ev(`!document.querySelector('.repo-workspace-shell')`);
+const commitDrawerClosed = await ev(`!document.querySelector('.activity-commit-drawer')`);
+// 抽屉里的仓库名：先关提交抽屉，再进仓库，不叠两层
+await ev(`document.querySelector('.activity-card--commit .activity-commit')?.click()`);
+await sleep(900);
+await ev(`document.querySelector('.activity-commit-drawer .commit-repo-link')?.click()`);
+await sleep(1400);
+const switchedToRepo = JSON.parse(await ev(`JSON.stringify({ commit: !!document.querySelector('.activity-commit-drawer'), repo: !!document.querySelector('.repo-workspace-shell') })`));
+await pressEsc();
+await sleep(400);
+// 整张卡的空隙仍然是「进仓库」
+const activityCardClicked = await ev(`(() => {
+  const card = document.querySelector('.activity-card--commit');
+  if (!card) return false;
+  card.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(900);
+const activityRepoDrawer = await ev(`!!document.querySelector('.repo-workspace-shell')`);
+await pressEsc();
+await sleep(400);
+const activityRepoClosed = await ev(`!document.querySelector('.repo-workspace-shell')`);
 await runGroup(
-  '动态页-打开仓库',
+  '动态页-提交详情',
   `
-  add('点动态卡能打开仓库抽屉', ${JSON.stringify(activityCardClicked)} && ${JSON.stringify(activityDrawerOpen)}, '${activityDrawerOpen}');
-  add('Esc 关闭抽屉', ${JSON.stringify(activityDrawerClosed)}, '${activityDrawerClosed}');
+  const commit = ${JSON.stringify(commitDrawer)};
+  add('点提交行弹出提交抽屉（不进仓库）', ${JSON.stringify(activityCommitClicked)} !== null && commit.commit && !commit.repo, 'hash=' + ${JSON.stringify(activityCommitClicked)} + ' repo=' + commit.repo);
+  add('抽屉显示这次提交的标题与摘要', Boolean(commit.title) && commit.stat.length > 0, (commit.title || '无标题') + ' | ' + (commit.stat || '无摘要'));
+  add('抽屉渲染了文件补丁', commit.files > 0 && commit.diffs > 0, commit.files + ' file / ' + commit.diffs + ' diff');
+  add('Esc 关闭提交抽屉', ${JSON.stringify(commitDrawerClosed)}, '${commitDrawerClosed}');
+  add('抽屉里的仓库名先进仓库、不叠两层', ${JSON.stringify(switchedToRepo.repo && !switchedToRepo.commit)}, JSON.stringify(${JSON.stringify(switchedToRepo)}));
+  add('整张卡的空隙仍然进仓库', ${JSON.stringify(activityCardClicked)} && ${JSON.stringify(activityRepoDrawer)} && ${JSON.stringify(activityRepoClosed)}, '${activityRepoDrawer}');
 `,
 );
 

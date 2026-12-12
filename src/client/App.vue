@@ -224,6 +224,7 @@ import ConfigurationTransfer from './components/ConfigurationTransfer.vue';
 import CommitComposer from './components/CommitComposer.vue';
 import CommitHeatmap from './components/CommitHeatmap.vue';
 import ActivityFeed from './components/ActivityFeed.vue';
+import ActivityCommitDrawer from './components/ActivityCommitDrawer.vue';
 import { hasNewActivity } from './activity';
 import type { ActivityAuthorMode, ActivityFeedData, ActivityFeedEvent, AnalyticsRepositoryScope, CloneProgress, ConfigurationAppearance } from '../shared/contracts';
 import {
@@ -470,6 +471,35 @@ const activityAuthor = ref<ActivityAuthorMode>((() => {
     return 'all';
   }
 })());
+
+/**
+ * 从动态卡点开的那次提交。右侧抽屉只展示提交本身（文件 + 补丁），
+ * 不再顺带把整个仓库抽屉顶出来——看提交和看仓库是两件事。
+ */
+const activityCommitTarget = ref<{
+  repositoryId: string;
+  repositoryName: string;
+  hash: string;
+  subject: string;
+  authorName: string;
+  at: string;
+} | null>(null);
+
+function openActivityCommit(target: NonNullable<typeof activityCommitTarget.value>): void {
+  // 两个抽屉叠在同一侧会挡住返回路径：开提交详情前先把仓库抽屉收掉。
+  closeDrawers();
+  activityCommitTarget.value = target;
+}
+
+function closeActivityCommit(): void {
+  activityCommitTarget.value = null;
+}
+
+/** 详情里的仓库名：先关提交抽屉，再进仓库，避免一层套一层。 */
+function openActivityCommitRepository(repositoryId: string): void {
+  closeActivityCommit();
+  openActivityRepository(repositoryId);
+}
 
 const activityEnabled = computed(() => activeWorkspace.value === 'activity');
 const activityEvents = ref<ActivityFeedEvent[]>([]);
@@ -2992,6 +3022,7 @@ function closeDrawers(): void {
 function switchWorkspace(workspace: 'repositories' | 'sessions' | 'activity' | 'analytics'): void {
   if (activeWorkspace.value === workspace) return;
   closeDrawers();
+  closeActivityCommit();
   shortcutHelpOpen.value = false;
   // 「检查更新」面板跟着顶栏走，换工作区后停在一个没人点开过的弹层上是多余的。
   closeUpdatePanel();
@@ -3360,6 +3391,7 @@ function handleGlobalShortcut(event: KeyboardEvent): void {
     else if (cloneDialogOpen.value) closeCloneDialog();
     else if (manageOpen.value) void closeManage();
     else if (branchPanelOpen.value) closeBranchPanel(true);
+    else if (activityCommitTarget.value) closeActivityCommit();
     else closeDrawers();
     return;
   }
@@ -8489,6 +8521,7 @@ onBeforeUnmount(() => {
         @load-more="loadActivity(false)"
         @retry="loadActivity(true, { refresh: true })"
         @open-repository="openActivityRepository"
+        @open-commit="openActivityCommit"
       />
     </main>
 
@@ -8515,6 +8548,24 @@ onBeforeUnmount(() => {
         class="drawer-backdrop"
         aria-label="关闭侧边抽屉"
         @click="closeDrawers"
+      />
+    </transition>
+
+    <transition name="fade">
+      <button
+        v-if="activityCommitTarget"
+        class="drawer-backdrop drawer-backdrop--commit"
+        aria-label="关闭提交详情"
+        @click="closeActivityCommit"
+      />
+    </transition>
+
+    <transition name="fade">
+      <ActivityCommitDrawer
+        v-if="activityCommitTarget"
+        :target="activityCommitTarget"
+        @close="closeActivityCommit"
+        @open-repository="openActivityCommitRepository"
       />
     </transition>
 
