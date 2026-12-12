@@ -27,6 +27,11 @@ interface CommitScanCacheEntry {
   commits: ParsedCommit[];
   /** 输出被截断或取满单仓上限 */
   hitLimit: boolean;
+  /**
+   * 按「窗口起点」缓存的窗口内提交总数（含 merge），用来判断 max-count
+   * 是否真的把窗口内的提交截掉了。引用一变整条缓存就会重建，不会有陈旧值。
+   */
+  windowTotals: Map<string, number | null>;
 }
 
 const commitScanCache = new Map<string, CommitScanCacheEntry>();
@@ -148,12 +153,29 @@ export function readCommitScan(cwd: string, fingerprint: string): CommitScanCach
 
 /** 写回一仓的结果；超出上限时丢最早写入的那一仓。 */
 export function writeCommitScan(cwd: string, scan: { fingerprint: string; commits: ParsedCommit[]; hitLimit: boolean }): void {
-  commitScanCache.set(cwd, { signature: scan.fingerprint, commits: scan.commits, hitLimit: scan.hitLimit });
+  commitScanCache.set(cwd, {
+    signature: scan.fingerprint,
+    commits: scan.commits,
+    hitLimit: scan.hitLimit,
+    windowTotals: new Map(),
+  });
   while (commitScanCache.size > commitScanCacheMaxEntries) {
     const oldest = commitScanCache.keys().next().value as string | undefined;
     if (!oldest) break;
     commitScanCache.delete(oldest);
   }
+}
+
+/** 记住某次窗口统计，供后续同窗口请求复用（最多 8 个窗口起点）。 */
+export function rememberWindowTotal(cwd: string, fingerprint: string, startAt: string, total: number | null): void {
+  const cached = commitScanCache.get(cwd);
+  if (!cached || cached.signature !== fingerprint) return;
+  while (cached.windowTotals.size >= 8) {
+    const oldest = cached.windowTotals.keys().next().value as string | undefined;
+    if (!oldest) break;
+    cached.windowTotals.delete(oldest);
+  }
+  cached.windowTotals.set(startAt, total);
 }
 
 /** 解析一段日志里完整的行；末尾不足一行的字节留给下一次追加。 */

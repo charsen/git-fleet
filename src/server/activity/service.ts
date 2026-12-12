@@ -19,6 +19,7 @@ import { parseBranchDecorations, parseTagDecorations } from '../git/commits.js';
 import {
   readCommitScan,
   readFeedOperations,
+  rememberWindowTotal,
   repositoryFingerprint,
   resetActivityCaches,
   writeCommitScan,
@@ -45,6 +46,8 @@ const logTimeoutMs = 30_000;
 const maxLogBytes = 8_000_000;
 const cacheTtlMs = 15_000;
 const cacheMaxEntries = 8;
+/** 取满单仓上限后，统计窗口内真实提交数的时间预算。 */
+const windowCountTimeoutMs = 20_000;
 
 export interface ActivityQuery {
   days: ActivityRangeDays;
@@ -189,12 +192,69 @@ function emptyScan(repository: RepositoryConfig): RepositoryScan {
   };
 }
 
+/**
+ * 判断「取满 2000 条」是否真的截掉了窗口内的提交。
+ *
+ * 旧判据看 `parsed.at(-1)` 的日期，但 git log 的遍历顺序不是提交时间顺序
+ * （父提交可以比子提交新），尾部那条早于窗口并不代表窗口被完整覆盖。现在用
+ * `rev-list --count --since` 数窗口内总数：比已解析的多才是真的截断。
+ *
+ * 统计可能失败（超时/坏引用），也可能因 `--since` 的时钟倒挂提前停止而**少算**；
+ * 这两种情况不可信，退回旧判据（宁可沿用保守结果，也不拿不可靠的数字下结论）。
+ */
+export function decideWindowTruncation(input: {
+  hitLimit: boolean;
+  totalInWindow: number | null;
+  parsedInWindow: number;
+  fallbackTruncated: boolean;
+}): boolean {
+  if (!input.hitLimit) return false;
+  if (input.totalInWindow === null || input.totalInWindow < input.parsedInWindow) return input.fallbackTruncated;
+  return input.totalInWindow > input.parsedInWindow;
+}
+
+/** 窗口内提交总数（与 git log 同口径：--no-merges、branches/remotes/tags/HEAD）。 */
+async function countCommitsSince(cwd: string, startAt: string): Promise<number | null> {
+  const baseArgs = ['rev-list', '--count', '--no-merges', '--branches', '--remotes', '--tags'];
+  const run = async (includeHead: boolean): Promise<number | null> => {
+    try {
+      const output = await runGitText(
+        cwd,
+        [...baseArgs, ...(includeHead ? ['HEAD'] : []), '--since=' + startAt],
+        windowCountTimeoutMs,
+      );
+      const total = Number.parseInt(output.trim(), 10);
+      return Number.isFinite(total) ? total : null;
+    } catch {
+      // orphan HEAD / 坏引用时 HEAD 不可解析，下面会去掉 HEAD 再试。
+      return null;
+    }
+  };
+  const withHead = await run(true);
+  return withHead === null ? run(false) : withHead;
+}
+
+/** 取窗口统计，先看单仓缓存里有没有同一起点的答案。 */
+async function windowCommitTotal(
+  cwd: string,
+  startAt: string,
+  cached: { windowTotals: Map<string, number | null> } | null,
+  fingerprint: string | null,
+): Promise<number | null> {
+  const memo = cached?.windowTotals.get(startAt);
+  if (memo !== undefined) return memo;
+  const total = await countCommitsSince(cwd, startAt);
+  if (fingerprint && cached) rememberWindowTotal(cwd, fingerprint, startAt, total);
+  return total;
+}
+
 function finalizeRepositoryScan(
   repository: RepositoryConfig,
   parsed: ParsedCommit[],
   hitLimit: boolean,
   window: ActivityWindow,
   emails: string[],
+  totalInWindow: number | null,
 ): RepositoryScan {
   const start = Date.parse(window.startAt);
   const end = Date.parse(window.endAt);
@@ -203,10 +263,12 @@ function finalizeRepositoryScan(
   const commits = parsed
     .filter((commit) => Date.parse(commit.at) >= start && Date.parse(commit.at) <= end)
     .map((commit) => ({ ...commit, repositoryId: repository.id, repositoryName: repository.name }));
-  // 只有「取满了上限、而且最老的一条仍在窗口内」才说明窗口内的提交被截掉了；
-  // 最老的一条已经早于窗口起点，说明窗口被完整覆盖。
+  // 统计拿不到时的兜底判据：取满上限且最老一条仍在窗口内。遍历顺序并不可靠，
+  // 所以它只用于「总数不可信」的分支（见 decideWindowTruncation）。
   const oldest = parsed.at(-1);
-  const truncated = hitLimit && oldest !== undefined && Date.parse(oldest.at) >= start;
+  const fallbackTruncated = hitLimit && oldest !== undefined && Date.parse(oldest.at) >= start;
+  const parsedInWindow = parsed.filter((commit) => Date.parse(commit.at) >= start).length;
+  const truncated = decideWindowTruncation({ hitLimit, totalInWindow, parsedInWindow, fallbackTruncated });
   return {
     repositoryId: repository.id,
     commits,
@@ -228,7 +290,13 @@ async function scanRepository(
   const fingerprint = await repositoryFingerprint(cwd);
   if (fingerprint !== null) {
     const cached = await readCommitScan(cwd, fingerprint);
-    if (cached) return finalizeRepositoryScan(repository, cached.commits, cached.hitLimit, window, emails);
+    if (cached) {
+      // 取满上限的仓才需要多一次窗口统计；命中缓存时也走同一份 memo。
+      const totalInWindow = cached.hitLimit
+        ? await windowCommitTotal(cwd, window.startAt, cached, fingerprint)
+        : null;
+      return finalizeRepositoryScan(repository, cached.commits, cached.hitLimit, window, emails, totalInWindow);
+    }
   }
   const args = [
     'log',
@@ -276,10 +344,12 @@ async function scanRepository(
     return { ...emptyScan(repository), emails, unreadable: true, reason: gitFailureReason(error) };
   }
   const hitLimit = result.stdoutTruncated || parsed.length >= commitLimitPerRepository;
+  const totalInWindow = hitLimit ? await countCommitsSince(cwd, window.startAt) : null;
   if (fingerprint !== null) {
     writeCommitScan(cwd, { fingerprint, commits: parsed, hitLimit });
+    if (hitLimit) rememberWindowTotal(cwd, fingerprint, window.startAt, totalInWindow);
   }
-  return finalizeRepositoryScan(repository, parsed, hitLimit, window, emails);
+  return finalizeRepositoryScan(repository, parsed, hitLimit, window, emails, totalInWindow);
 }
 
 /**

@@ -12,7 +12,7 @@ import {
   type ActivityCommitRaw,
   type OperationEventWithBatch,
 } from './merge.js';
-import { parseActivityCommits, toOperationEvents } from './service.js';
+import { decideWindowTruncation, parseActivityCommits, toOperationEvents } from './service.js';
 
 const at = (minute: number): string => new Date(Date.UTC(2026, 11, 11, 10, minute, 0)).toISOString();
 
@@ -279,6 +279,25 @@ describe('动态搜索', () => {
     const commitOnly = summarizeActivityEvents(filterActivityEvents(events, '登录'));
     // 命中的是整张提交卡：卡里两条提交一起展示，摘要也按两条计。
     expect(commitOnly).toMatchObject({ commits: 2, operations: 0, authors: 1 });
+  });
+});
+
+describe('窗口截断判定', () => {
+  it('没取满上限时永不截断', () => {
+    expect(decideWindowTruncation({ hitLimit: false, totalInWindow: 9_999, parsedInWindow: 10, fallbackTruncated: true })).toBe(false);
+  });
+
+  it('窗口内总数多于已解析数才算真的截断', () => {
+    expect(decideWindowTruncation({ hitLimit: true, totalInWindow: 2_400, parsedInWindow: 2_000, fallbackTruncated: false })).toBe(true);
+  });
+
+  it('窗口内总数与已解析数相等时是完整覆盖', () => {
+    expect(decideWindowTruncation({ hitLimit: true, totalInWindow: 2_000, parsedInWindow: 2_000, fallbackTruncated: true })).toBe(false);
+  });
+
+  it('统计失败或比已解析还少时退回尾部判据', () => {
+    expect(decideWindowTruncation({ hitLimit: true, totalInWindow: null, parsedInWindow: 2_000, fallbackTruncated: true })).toBe(true);
+    expect(decideWindowTruncation({ hitLimit: true, totalInWindow: 1_900, parsedInWindow: 2_000, fallbackTruncated: false })).toBe(false);
   });
 });
 

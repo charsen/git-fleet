@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,32 @@ afterEach(async () => {
 });
 
 const hoursAgo = (hours: number): Date => new Date(Date.now() - hours * 60 * 60 * 1000);
+
+/** 用 fast-import 快速造 N 条提交（逐条改同一文件，时间一分钟一条、都在窗口内）。 */
+function importLinearCommits(directory: string, count: number): Promise<void> {
+  const newest = Math.floor((Date.now() - 60_000) / 1000);
+  const lines: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const message = 'bulk commit ' + index;
+    const at = newest - (count - 1 - index) * 60;
+    const content = 'state ' + index;
+    lines.push('commit refs/heads/main');
+    lines.push(`committer Bulk <bulk@example.test> ${at} +0000`);
+    lines.push('data ' + Buffer.byteLength(message));
+    lines.push(message);
+    lines.push('M 100644 inline note.txt');
+    lines.push('data ' + Buffer.byteLength(content));
+    lines.push(content);
+    lines.push('');
+  }
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', ['-C', directory, 'fast-import', '--quiet']);
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('fast-import exit ' + code))));
+    child.stdin.end(lines.join('\n'));
+  });
+}
+
 
 async function commitAt(directory: string, message: string, at: Date, author = { name: 'Me', email: 'me@example.test' }): Promise<void> {
   await writeFile(path.join(directory, 'note.txt'), message + '\n', { flag: 'a' });
@@ -530,6 +556,53 @@ it('操作记录超过展示上限时标出 truncated', async () => {
     expect(data.sources.operations.truncated).toBe(true);
     expect(data.summary.operations).toBe(5_000);
     expect(data.events).toHaveLength(1);
+  } finally {
+    await app.close();
+  }
+});
+
+it('取满 2000 条时按窗口真实总数判断是否真的截断', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'mf-activity-truncate-'));
+  for (const [variable, directory] of [
+    ['GIT_FLEET_HOME', 'fleet'], ['GIT_FLEET_CLAUDE_HOME', 'claude'], ['GIT_FLEET_CODEX_HOME', 'codex'],
+  ]) vi.stubEnv(variable, path.join(root, directory));
+  vi.stubEnv('GIT_FLEET_PORT', '8793');
+  vi.resetModules();
+
+  const repositories: RepositoryConfig[] = [];
+  const make = async (name: string, commitCount: number) => {
+    const directory = path.join(root!, name);
+    await mkdir(directory);
+    await execute('git', ['-C', directory, 'init', '-q', '-b', 'main']);
+    await importLinearCommits(directory, commitCount);
+    repositories.push({
+      id: name, name, root: 'fixture', path: directory, group: 'Demo', enabled: true, pinned: false,
+      order: 0, tags: [], aiCommitPolicy: 'disabled',
+      capabilities: { fetch: true, pull: true, push: true, stage: true, commit: true, stash: true },
+    });
+  };
+  // 恰好 2000 条：取满上限但不是截断；2001 条：真的有 1 条窗口内提交被丢掉。
+  await make('exact-limit', 2_000);
+  await make('over-limit', 2_001);
+
+  const { updateRepositories } = await import('./config/store.js');
+  await updateRepositories(() => ({
+    version: 1,
+    settings: { roots: {}, defaultRemote: 'origin', scanDepth: 2, localScanConcurrency: 2, networkConcurrency: 2 },
+    repositories,
+  }));
+
+  const { buildApp } = await import('./app.js');
+  const app = await buildApp();
+  try {
+    const data = (await app.inject({
+      method: 'GET',
+      url: '/api/activity?range=15&limit=1&refresh=1',
+      headers: { host: '127.0.0.1:8793' },
+    })).json<ActivityFeedData>();
+    expect(data.sources.commits.scanned).toBe(2);
+    expect(data.sources.commits.truncated).toBe(1);
+    expect(data.summary.commits).toBe(4_000);
   } finally {
     await app.close();
   }
