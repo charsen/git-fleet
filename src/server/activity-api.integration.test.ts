@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -216,6 +216,15 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     const opsFresh = (await get('?q=' + encodeURIComponent('cache-test') + '&refresh=1')).json<ActivityFeedData>();
     expect(opsFresh.summary.operations).toBe(1);
     expect(opsFresh.events[0]).toMatchObject({ kind: 'operation' });
+
+    // 操作缓存落盘后，即使清空内存缓存也要能从磁盘恢复（下次启动走这条路径）。
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const cacheFile = path.join(root, 'fleet', '.data', 'activity-operations-cache.json');
+    expect(await readFile(cacheFile, 'utf8')).toContain('user-after-cache');
+    const { clearActivityCache } = await import('./activity/service.js');
+    clearActivityCache();
+    const hydrated = (await get('?q=' + encodeURIComponent('cache-test') + '&refresh=1')).json<ActivityFeedData>();
+    expect(hydrated.summary.operations).toBe(1);
 
     // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
     expect((await get('?refresh=1')).statusCode).toBe(200);

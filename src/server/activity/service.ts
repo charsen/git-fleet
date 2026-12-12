@@ -1,5 +1,6 @@
 import os from 'node:os';
-import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import type {
   ActivityFeedData,
   ActivityFeedEvent,
@@ -12,7 +13,7 @@ import {
   type ActivityWindow,
 } from '../../shared/activity-range.js';
 import { mapWithConcurrency } from '../concurrency.js';
-import { loadRepositories, resolveRepositoryPath } from '../config/store.js';
+import { appRoot, loadRepositories, resolveRepositoryPath } from '../config/store.js';
 import { runGit, runGitText } from '../git/runner.js';
 import { parseBranchDecorations, parseTagDecorations } from '../git/commits.js';
 import { operationLogRetentionDaysValue, operationLogSnapshots } from '../operations/service.js';
@@ -80,6 +81,14 @@ interface OperationFileCacheEntry {
 
 const operationFileCache = new Map<string, OperationFileCacheEntry>();
 
+/** 单个文件最多保留多少条动态操作；再多的用户操作也够动态页翻很久了。 */
+const feedOperationLimit = 5_000;
+const operationCacheVersion = 1;
+const operationCacheMaxBytes = 8_000_000;
+const operationCachePath = path.join(appRoot, '.data', 'activity-operations-cache.json');
+let operationCacheLoaded = false;
+let operationCacheTimer: ReturnType<typeof setTimeout> | null = null;
+
 export interface ActivityQuery {
   days: ActivityRangeDays;
   /** null 为全部启用仓库；空数组为明确的空选择 */
@@ -137,6 +146,11 @@ export function clearActivityCache(): void {
   cache.clear();
   commitScanCache.clear();
   operationFileCache.clear();
+  operationCacheLoaded = false;
+  if (operationCacheTimer !== null) {
+    clearTimeout(operationCacheTimer);
+    operationCacheTimer = null;
+  }
 }
 
 /** 从 git 的失败信息里取一行能直接给用户看的原因。 */
@@ -359,6 +373,62 @@ export function toOperationEvents(records: OperationRecord[], allowed: Set<strin
   return events;
 }
 
+function isCachedOperation(value: unknown): value is OperationRecord {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as { id?: unknown; type?: unknown; state?: unknown };
+  return typeof record.id === 'string' && typeof record.type === 'string' && typeof record.state === 'string';
+}
+
+/** 启动后第一次用到时再读盘：没有缓存或格式不符就退回重读日志。 */
+async function hydrateOperationFileCache(): Promise<void> {
+  if (operationCacheLoaded) return;
+  operationCacheLoaded = true;
+  try {
+    const text = await readFile(operationCachePath, 'utf8');
+    if (text.length > operationCacheMaxBytes) return;
+    const data = JSON.parse(text) as { version?: number; files?: Record<string, OperationFileCacheEntry> };
+    if (data.version !== operationCacheVersion || !data.files || typeof data.files !== 'object') return;
+    for (const [name, entry] of Object.entries(data.files)) {
+      if (!entry || !Array.isArray(entry.records)) continue;
+      if (!Number.isFinite(entry.size) || !Number.isFinite(entry.offset)) continue;
+      operationFileCache.set(name, {
+        size: entry.size,
+        mtimeMs: Number(entry.mtimeMs) || 0,
+        ino: Number(entry.ino) || 0,
+        offset: Math.max(0, entry.offset),
+        records: entry.records.filter(isCachedOperation).slice(-feedOperationLimit),
+      });
+    }
+  } catch {
+    // 没有缓存 / JSON 损坏 / 权限不足：当作首次启动，整段重读日志。
+  }
+}
+
+/** 落盘做防抖：连续几次请求只写一次；失败不影响请求。 */
+function scheduleOperationCacheSave(): void {
+  if (operationCacheTimer !== null) return;
+  operationCacheTimer = setTimeout(() => {
+    operationCacheTimer = null;
+    void saveOperationCache();
+  }, 500);
+  operationCacheTimer.unref?.();
+}
+
+async function saveOperationCache(): Promise<void> {
+  try {
+    const files: Record<string, OperationFileCacheEntry> = {};
+    for (const [name, entry] of operationFileCache) files[name] = entry;
+    const payload = JSON.stringify({ version: operationCacheVersion, files });
+    if (payload.length > operationCacheMaxBytes) return;
+    await mkdir(path.dirname(operationCachePath), { recursive: true, mode: 0o700 });
+    const tempPath = operationCachePath + '.' + process.pid + '.tmp';
+    await writeFile(tempPath, payload, { mode: 0o600 });
+    await rename(tempPath, operationCachePath);
+  } catch {
+    // 缓存写失败只影响下次冷启动，不影响当前请求。
+  }
+}
+
 /** 解析一段日志文本里**完整**的行；末尾不足一行的字节留给下一次追加。 */
 function parseOperationChunk(text: string): { records: OperationRecord[]; consumed: number } {
   const lastNewline = text.lastIndexOf('\n');
@@ -380,10 +450,15 @@ function parseOperationChunk(text: string): { records: OperationRecord[]; consum
 
 /** 按文件增量读取「值得进动态」的操作记录，再按保留期过滤。 */
 async function loadFeedOperations(): Promise<OperationRecord[]> {
+  await hydrateOperationFileCache();
   const snapshots = await operationLogSnapshots().catch(() => []);
   const present = new Set(snapshots.map((snapshot) => snapshot.name));
+  let changed = false;
   for (const name of [...operationFileCache.keys()]) {
-    if (!present.has(name)) operationFileCache.delete(name);
+    if (!present.has(name)) {
+      operationFileCache.delete(name);
+      changed = true;
+    }
   }
   for (const snapshot of snapshots) {
     const cached = operationFileCache.get(snapshot.name);
@@ -393,15 +468,20 @@ async function loadFeedOperations(): Promise<OperationRecord[]> {
     // 文件只在末尾追加：从上次消费的位置读尾巴，不碰已经解析过的内容。
     if (cached && cached.ino === snapshot.ino && snapshot.size > cached.size) {
       const parsed = parseOperationChunk(buffer.subarray(cached.offset).toString('utf8'));
-      if (parsed.records.length > 0) cached.records.push(...parsed.records);
+      if (parsed.records.length > 0) {
+        cached.records.push(...parsed.records);
+        if (cached.records.length > feedOperationLimit) cached.records.splice(0, cached.records.length - feedOperationLimit);
+      }
       cached.offset += parsed.consumed;
       cached.size = snapshot.size;
       cached.mtimeMs = snapshot.mtimeMs;
       cached.ino = snapshot.ino;
+      changed = true;
       continue;
     }
     // 新文件、被重写或变短：整段重读。
     const parsed = parseOperationChunk(buffer.toString('utf8'));
+    changed = true;
     operationFileCache.set(snapshot.name, {
       size: snapshot.size,
       mtimeMs: snapshot.mtimeMs,
@@ -410,6 +490,7 @@ async function loadFeedOperations(): Promise<OperationRecord[]> {
       records: parsed.records,
     });
   }
+  if (changed) scheduleOperationCacheSave();
   const retentionStart = Date.now() - operationLogRetentionDaysValue() * 86_400_000;
   const records: OperationRecord[] = [];
   for (const entry of operationFileCache.values()) {
@@ -417,6 +498,12 @@ async function loadFeedOperations(): Promise<OperationRecord[]> {
       const at = Date.parse(record.finishedAt ?? record.startedAt ?? '');
       if (Number.isFinite(at) && at >= retentionStart) records.push(record);
     }
+  }
+  // 和旧实现一样保留 5000 条上限；按时间取最近的，避免异常日志拖慢构建与渲染。
+  if (records.length > feedOperationLimit) {
+    records.sort((left, right) =>
+      Date.parse(right.finishedAt ?? right.startedAt ?? '') - Date.parse(left.finishedAt ?? left.startedAt ?? ''));
+    records.length = feedOperationLimit;
   }
   return records;
 }
