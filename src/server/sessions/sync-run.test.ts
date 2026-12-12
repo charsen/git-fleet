@@ -458,6 +458,22 @@ describe('resolveSessionSync', () => {
     expect(await readFile(claudeSessionPath(b, copy!.meta.providerSessionId), 'utf8')).toContain('A 机写的');
   });
 
+  it('设备名里带 .. 时另存副本仍能创建', async () => {
+    const { b } = await divergedPair();
+    vi.stubEnv('GIT_FLEET_DEVICE_NAME', 'a..b');
+    try {
+      const result = await resolveSessionSync(
+        { provider: 'claude', providerSessionId: 'session-1', decision: 'keep-both' },
+        b.options(),
+      );
+      expect(result.restored).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const entries = await listBackupSessions(b.backupPath);
+    expect(entries.some((entry) => entry.meta.providerSessionId !== 'session-1' && isKeptCopy(entry.meta.providerSessionId))).toBe(true);
+  });
+
   it('同步后再同步不会重新提出同一个冲突', async () => {
     const { b } = await divergedPair();
     await resolveSessionSync({ provider: 'claude', providerSessionId: 'session-1', decision: 'keep-local' }, b.options());

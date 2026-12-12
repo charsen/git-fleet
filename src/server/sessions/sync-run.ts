@@ -602,6 +602,19 @@ export const sessionSyncResolveSchema = z.object({
 });
 export type SessionSyncResolveRequest = z.infer<typeof sessionSyncResolveSchema>;
 
+/**
+ * 设备名会拼进 keep-both 的副本 ID，而副本 ID 直接当文件名：
+ * 必须从字母数字开头、不能含 `..`、长度有限。主机名里出现这些字符时
+ * 不能等到 writeBackupSession 的 assert 才炸——那时本机副本已经恢复出来了。
+ */
+function deviceToken(device: string): string {
+  const slug = device
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .replace(/\.{2,}/g, '-')
+    .slice(0, 40);
+  return /^[A-Za-z0-9]/.test(slug) ? slug : 'device-' + slug;
+}
+
 const decisionMessages: Record<SessionSyncDecision, string> = {
   'keep-local': '保留本机版本',
   'keep-backup': '保留另一台电脑的版本',
@@ -676,8 +689,7 @@ async function resolveWithinLock(
     case 'keep-both': {
       const backup = await requireBackup();
       const local = await requireLocal();
-      const copyId =
-        `${pair.providerSessionId}${keptCopySeparator}${context.device.replace(/[^A-Za-z0-9._-]/g, '-')}`.slice(0, 120);
+      const copyId = `${pair.providerSessionId}${keptCopySeparator}${deviceToken(context.device)}`.slice(0, 120);
       const copyMeta: BackupSessionMeta = {
         ...backup.meta,
         providerSessionId: copyId,
