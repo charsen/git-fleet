@@ -316,6 +316,8 @@ export const unresolveConflictSchema = z.object({
 
 export const pushForceSchema = z.object({
   expectedRemoteHead: z.string().regex(/^[a-f0-9]{40,64}$/, '远端提交哈希无效'),
+  // 预览时看到的本机 HEAD。确认框到执行之间本机可能又提交/amend，必须绑定。
+  expectedLocalHead: z.string().regex(/^[a-f0-9]{40,64}$/, '本机提交哈希无效'),
 });
 
 export const resolveConflictsBulkSchema = z.object({

@@ -4982,7 +4982,7 @@ async function openForcePush(): Promise<void> {
       }],
     });
     if (!accepted || !isCurrentRepositoryContext(repository.config.id, contextVersion)) return;
-    const output = await api.forcePush(repository.config.id, preview.remoteHead);
+    const output = await api.forcePush(repository.config.id, preview.remoteHead, preview.localHead);
     if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
       selectedRepository.value = output.result;
 

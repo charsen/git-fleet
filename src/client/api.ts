@@ -502,10 +502,10 @@ export const api = {
         behind: Array<{ hash: string; subject: string; author: string; committedAt: string }>;
       };
     }>(repoPath(id, '/push/force-preview')),
-  forcePush: (id: string, expectedRemoteHead: string) =>
+  forcePush: (id: string, expectedRemoteHead: string, expectedLocalHead: string) =>
     request<{ operation: { message: string; state: string }; result: RepositoryStatus; message: string }>(
       repoPath(id, '/push/force'),
-      { method: 'POST', body: JSON.stringify({ expectedRemoteHead }) },
+      { method: 'POST', body: JSON.stringify({ expectedRemoteHead, expectedLocalHead }) },
     ),
   pushRepository: (id: string) =>
     request<{ operation: { message: string; state: string }; result: RepositoryStatus }>(repoPath(id, '/push'), {

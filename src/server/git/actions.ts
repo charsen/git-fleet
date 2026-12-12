@@ -587,6 +587,7 @@ export async function pushForcePreview(
  *
  * 必须由用户显式确认（客户端会把「远端将被覆盖的提交」列出来）。安全边界：
  * - `--force-with-lease` 绑定 `expectedRemoteHead`：远端在确认后发生任何变化都会被拒；
+ * - `expectedLocalHead` 绑定预览时的本机 HEAD：确认后本机又提交/amend 会被拒；
  * - 写入前复核分支与 HEAD 未变；
  * - 只推当前分支到它自己的 upstream，不做多分支/批量强推。
  */
@@ -595,11 +596,15 @@ export async function forcePushRepository(
   repository: RepositoryConfig,
   cwd: string,
   expectedRemoteHead: string,
+  expectedLocalHead: string,
   onProgress?: (message: string) => void,
 ): Promise<{ status: RepositoryStatus; message: string }> {
   ensureCapability(repository, 'push');
   const initial = await currentBranchAndHead(cwd);
   if (!initial.branch) throw safetyBlockedError('Detached HEAD 不能强制推送');
+  // --force-with-lease 只保护远端；本机在确认后又提交/amend 时，推上去的会是
+  // 用户没在确认框里看过的历史，必须按预览时的 HEAD 拒绝。
+  if (initial.head !== expectedLocalHead) throw conflictError('本机分支在确认后又有新提交，请重新预览后再强推');
   const upstream = await readUpstreamBinding(cwd, initial.branch);
   const parser = onProgress ? new TransferProgressParser(onProgress) : null;
   const pushArgs = [

@@ -1325,7 +1325,7 @@ export async function buildApp() {
     const input = pushForceSchema.parse(request.body);
     const { config, repository, absolutePath } = await managedRepository(id);
     return runOperation(repository, 'push', async () => {
-      const output = await forcePushRepository(config, repository, absolutePath, input.expectedRemoteHead, (message) =>
+      const output = await forcePushRepository(config, repository, absolutePath, input.expectedRemoteHead, input.expectedLocalHead, (message) =>
         reportOperationProgress(repository.id, `Push · ${message}`));
       return { result: output.status, message: output.message };
     });

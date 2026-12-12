@@ -378,9 +378,25 @@ describe('force push with lease', () => {
     expect(preview.behind).toHaveLength(1);
     expect(preview.remoteHead).toBe(await git(remote, ['rev-parse', 'refs/heads/master']));
 
-    const result = await forcePushRepository(config, repository, worker, preview.remoteHead);
+    const result = await forcePushRepository(config, repository, worker, preview.remoteHead, preview.localHead);
     expect(result.message).toContain('强制推送完成');
     expect(await git(remote, ['rev-parse', 'refs/heads/master'])).toBe(localHead);
+  });
+
+  it('refuses when the local head moved after the user confirmed', async () => {
+    const { seed, worker, repository, config } = await fixture();
+    await commitFile(worker, 'local.txt', 'local\n', 'local commit');
+    await commitFile(seed, 'remote-a.txt', 'a\n', 'remote a');
+    await git(seed, ['push']);
+    await git(worker, ['fetch', 'origin']);
+    const preview = await pushForcePreview(config, repository, worker);
+
+    // 确认之后、执行之前本机又提交了一次：推上去的会是没在确认框里看过的历史。
+    await commitFile(worker, 'after.txt', 'after\n', 'after preview');
+
+    await expect(forcePushRepository(config, repository, worker, preview.remoteHead, preview.localHead))
+      .rejects.toThrow('本机分支在确认后');
+    expect(await git(seed, ['rev-parse', 'refs/heads/master'])).toBe(preview.remoteHead);
   });
 
   it('refuses when the remote moved after the user confirmed', async () => {
@@ -394,7 +410,7 @@ describe('force push with lease', () => {
     // 确认之后、执行之前远端又前进。
     await commitFile(seed, 'remote-b.txt', 'b\n', 'remote b');
     await git(seed, ['push']);
-    await expect(forcePushRepository(config, repository, worker, preview.remoteHead)).rejects.toThrow('远端分支在确认后已变化');
+    await expect(forcePushRepository(config, repository, worker, preview.remoteHead, preview.localHead)).rejects.toThrow('远端分支在确认后已变化');
   });
 });
 

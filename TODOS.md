@@ -529,6 +529,6 @@
 
 ## Git 写操作审查遗留（2026-12-13）
 
-- [ ] **Force push 未绑定预览时的本机 HEAD**：执行时重新读 HEAD 直接推，`--force-with-lease` 只保护远端；确认框到点确认之间本机分支被提交/amend 时，会把没审过的历史推上去。预览已返回 `localHead`，应加 `expectedLocalHead` 到契约、客户端与服务端。
+- [x] **Force push 未绑定预览时的本机 HEAD**（2026-12-13 已完成）：`expectedLocalHead` 进 schema、客户端确认请求与服务端预检；确认后本机又提交/amend 直接拒绝并提示重新预览（变异验证：去掉比对后强推会覆盖远端）。
 - [x] **assume-unchanged 没有快照复核**（2026-12-13 已完成）：标记走 `resolveCurrentFileAction` 校验当前快照，取消标记改在 `listMarkedFiles` 里确认仍存在（已 assume 的文件不在 status 里）。
 - [x] **批量请求键只看类型与仓库集合**（2026-12-13 已完成）：`startBatch` 接收 `requestIdentity`，路由把 targets / mergeTargets / pullTargets / 模式等选择摘要进 requestKey；相同选择仍合并，不同选择各跑各的。
