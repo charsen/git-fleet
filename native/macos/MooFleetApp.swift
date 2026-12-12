@@ -60,6 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var terminationSignalSources: [DispatchSourceSignal] = []
     /// 本地 Esc 监听（见 `installEscapeFallback`）。
     private var escapeMonitor: Any?
+    /// 致命错误弹窗只允许出现一次：崩溃回调和启动轮询可能同时失败，
+    /// 两次 `runModal` 会叠成两个对话框。
+    private var presentingFatalError = false
+    /// 启动健康检查的总时限：单次 2 秒超时 × 80 次不能变成几分钟。
+    private var backendDeadline: Date?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         installTerminationSignalHandlers()
@@ -83,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             backendPort = port
             try startBackend(port: port)
             createWindow()
+            backendDeadline = Date().addingTimeInterval(15)
             waitForBackend(port: port, attemptsRemaining: 80)
         } catch {
             presentFatalError(error.localizedDescription)
@@ -487,6 +493,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func waitForBackend(port: Int, attemptsRemaining: Int) {
+        if let deadline = backendDeadline, Date() > deadline {
+            presentFatalError("本地服务启动超时，请查看 \(backendLogURL?.path ?? "应用日志")")
+            return
+        }
         guard attemptsRemaining > 0 else {
             let detail = backendFailureMessage ?? "本地服务启动超时"
             presentFatalError("\(detail)，请查看 \(backendLogURL?.path ?? "应用日志")")
@@ -552,6 +562,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func presentFatalError(_ message: String, title: String = "Moo Fleet 无法启动") {
+        guard !presentingFatalError else { return }
+        presentingFatalError = true
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = title

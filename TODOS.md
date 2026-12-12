@@ -582,4 +582,5 @@
 - [x] **macOS 没有单实例保护**：Info.plist 加 `LSMultipleInstancesProhibited`，启动时再查同 bundle 实例。
 - [x] **Electron 数据目录权限**：创建时 0700 并 chmod。
 - [x] **健康检查无单次超时、不校验身份**：两个壳都限制单次 2 秒并核对 `name === "moo-fleet"`；Electron 补 `ready-to-show` 兜底。
-- [ ] **macOS 崩溃弹窗与启动重试可能叠两层**：`presentFatalError` 没做去重，崩溃回调与 `waitForBackend` 可能各弹一次。
+- [x] **macOS 崩溃弹窗与启动重试可能叠两层**（2026-12-13 已完成）：两个壳的致命错误弹窗都只允许出现一次。
+- [x] **启动健康检查可能拖几分钟**（2026-12-13 已完成）：单次 2 秒 + 总时限 15 秒，超时直接报错退出。

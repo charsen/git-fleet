@@ -38,6 +38,8 @@ const HEALTH_ATTEMPTS = 80;
 const HEALTH_INTERVAL_MS = 100;
 /** 单次健康检查必须有上限：服务端「已监听但不应答」时不能让窗口空等几分钟。 */
 const HEALTH_REQUEST_TIMEOUT_MS = 2000;
+/** 健康检查总时限：单次超时再长也不能让启动窗口空等几分钟。 */
+const HEALTH_DEADLINE_MS = 15_000;
 
 const LOG_MAX_BYTES = 5 * 1024 * 1024;
 const LOG_FILE_NAME = 'moo-fleet.log';
@@ -357,15 +359,22 @@ function createWindow() {
   return mainWindow;
 }
 
+let fatalPresented = false;
 function presentFatal(message, title = 'Moo Fleet 无法启动') {
+  if (fatalPresented) return;
+  fatalPresented = true;
   if (app.isReady()) {
     dialog.showMessageBoxSync({ type: 'error', title, message: title, detail: message, buttons: ['退出'] });
   }
   app.quit();
 }
 
-function waitForBackend(port, attemptsRemaining) {
+function waitForBackend(port, attemptsRemaining, deadline = Date.now() + HEALTH_DEADLINE_MS) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (Date.now() > deadline) {
+    presentFatal(`${backendFailure ?? '本地服务启动超时'}，请查看 ${backendLogPath ?? '应用日志'}`);
+    return;
+  }
   if (attemptsRemaining <= 0) {
     presentFatal(`${backendFailure ?? '本地服务启动超时'}，请查看 ${backendLogPath ?? '应用日志'}`);
     return;
@@ -385,7 +394,7 @@ function waitForBackend(port, attemptsRemaining) {
       return mainWindow.loadURL(`http://127.0.0.1:${port}/`);
     })
     .catch(() => {
-      setTimeout(() => waitForBackend(port, attemptsRemaining - 1), HEALTH_INTERVAL_MS);
+      setTimeout(() => waitForBackend(port, attemptsRemaining - 1, deadline), HEALTH_INTERVAL_MS);
     });
 }
 
