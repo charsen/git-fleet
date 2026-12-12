@@ -20,6 +20,7 @@ const props = defineProps<{ target: ActivityCommitTarget }>();
 const emit = defineEmits<{ close: []; 'open-repository': [repositoryId: string] }>();
 
 const loading = ref(true);
+const body = ref<HTMLElement | null>(null);
 const error = ref('');
 const detail = ref<CommitDetail | null>(null);
 const copied = ref(false);
@@ -57,6 +58,39 @@ function absoluteTime(iso: string | undefined): string {
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : '时间未知';
 }
 
+/**
+ * 键盘滚动。
+ *
+ * 抽屉打开后焦点落在「返回动态」上，PageDown / ↑↓ / Home / End 在 WKWebView 里
+ * 只会去找文档滚动（此时已被锁住），抽屉内容一动不动。这里显式转给抽屉自己的
+ * 滚动容器：可用键盘翻，又不把主界面带着走。
+ */
+function onKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+  const element = body.value;
+  if (!element) return;
+  const page = Math.max(120, Math.round(element.clientHeight * 0.85));
+  const delta = event.key === 'PageDown' ? page
+    : event.key === 'PageUp' ? -page
+    : event.key === 'ArrowDown' ? 48
+    : event.key === 'ArrowUp' ? -48
+    : 0;
+  if (delta === 0) {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      element.scrollTo({ top: 0 });
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      element.scrollTo({ top: element.scrollHeight });
+    }
+    return;
+  }
+  event.preventDefault();
+  element.scrollBy({ top: delta });
+}
+
 async function copyHash(): Promise<void> {
   try {
     await navigator.clipboard.writeText(detail.value?.hash ?? props.target.hash);
@@ -71,6 +105,7 @@ async function copyHash(): Promise<void> {
 <template>
   <aside
     class="activity-commit-drawer"
+    @keydown="onKeydown"
     role="dialog"
     aria-modal="true"
     aria-labelledby="activity-commit-title"
@@ -86,7 +121,7 @@ async function copyHash(): Promise<void> {
       </button>
     </header>
 
-    <div class="commit-drawer-body">
+    <div ref="body" class="commit-drawer-body">
       <p v-if="loading" class="commit-drawer-state"><LoaderCircle :size="15" class="spinning" />正在读取提交…</p>
       <p v-else-if="error" class="commit-drawer-state" role="alert">{{ error }}</p>
       <template v-else-if="detail">
