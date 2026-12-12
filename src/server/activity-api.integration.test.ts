@@ -240,6 +240,21 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     const hydratedCommits = (await get('?q=' + encodeURIComponent('alpha ten days') + '&refresh=1')).json<ActivityFeedData>();
     expect(hydratedCommits.summary.commits).toBe(1);
 
+    // 引用指纹必须覆盖 refs/remotes：fetch 回来的提交要立刻出现在时间线里。
+    const bare = path.join(root!, 'origin.git');
+    await execute('git', ['init', '-q', '--bare', bare]);
+    await execute('git', ['-C', alpha, 'remote', 'add', 'origin', bare]);
+    await execute('git', ['-C', alpha, 'push', '-q', 'origin', 'main']);
+    const mirror = path.join(root!, 'mirror');
+    await execute('git', ['clone', '-q', bare, mirror]);
+    await commitAt(mirror, 'remote only commit', hoursAgo(2), { name: 'Remote', email: 'remote@example.test' });
+    await execute('git', ['-C', mirror, 'push', '-q', 'origin', 'main']);
+    // 还没 fetch：本地没有这条提交，搜索必须是空的
+    expect((await get('?q=' + encodeURIComponent('remote only commit') + '&refresh=1')).json<ActivityFeedData>().summary.commits).toBe(0);
+    await execute('git', ['-C', alpha, 'fetch', '-q', 'origin']);
+    const fetched = (await get('?q=' + encodeURIComponent('remote only commit') + '&refresh=1')).json<ActivityFeedData>();
+    expect(fetched.summary.commits).toBe(1);
+
     // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
     expect((await get('?refresh=1')).statusCode).toBe(200);
   } finally {
