@@ -2521,11 +2521,11 @@ await sleep(900);
 const commitDrawer = JSON.parse(await ev(`JSON.stringify({
   commit: !!document.querySelector('.activity-commit-drawer'),
   repo: !!document.querySelector('.repo-workspace-shell'),
-  hash: document.querySelector('.activity-commit-drawer .commit-hash')?.textContent.trim() ?? '',
-  stat: document.querySelector('.activity-commit-drawer .commit-drawer-stat')?.textContent.trim() ?? '',
-  files: document.querySelectorAll('.activity-commit-drawer .commit-file').length,
+  hash: document.querySelector('.activity-commit-drawer .workspace-commit-meta code')?.textContent.trim() ?? '',
+  stat: document.querySelector('.activity-commit-drawer .workspace-commit-summary')?.textContent.replace(/\\s+/g, ' ').trim() ?? '',
+  files: document.querySelectorAll('.activity-commit-drawer .workspace-file-row, .activity-commit-drawer .file-tree-directory').length,
   diffs: document.querySelectorAll('.activity-commit-drawer .diff-view, .activity-commit-drawer .diff-binary').length,
-  title: document.querySelector('.activity-commit-drawer .commit-drawer-title')?.textContent.trim() ?? '',
+  title: document.querySelector('#activity-commit-title')?.textContent.trim() ?? '',
 })`));
 await shot('18-activity-commit-drawer.png');
 await pressEsc();
@@ -2534,7 +2534,7 @@ const commitDrawerClosed = await ev(`!document.querySelector('.activity-commit-d
 // 抽屉里的仓库名：先关提交抽屉，再进仓库，不叠两层
 await ev(`document.querySelector('.activity-card--commit .activity-commit')?.click()`);
 await sleep(900);
-await ev(`document.querySelector('.activity-commit-drawer .commit-repo-link')?.click()`);
+await ev(`document.querySelector('.activity-commit-drawer .commit-drawer-repo')?.click()`);
 await sleep(1400);
 const switchedToRepo = JSON.parse(await ev(`JSON.stringify({ commit: !!document.querySelector('.activity-commit-drawer'), repo: !!document.querySelector('.repo-workspace-shell') })`));
 await pressEsc();
