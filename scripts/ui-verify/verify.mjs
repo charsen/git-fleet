@@ -2315,7 +2315,7 @@ const activityState = await ev(`(async () => {
   for (let attempt = 0; attempt < 40 && !document.querySelector('.activity-summary'); attempt += 1) await wait(100);
   const stats = document.querySelector('.activity-summary-stats')?.textContent.replace(/\\s+/g, ' ').trim() ?? '';
   return JSON.stringify({
-    heading: document.querySelector('.activity-heading h1')?.textContent ?? '',
+    heading: document.querySelector('.activity-heading h1')?.textContent.trim() ?? '',
     nav: document.querySelector('.workspace-switcher button[aria-current="page"]')?.textContent.trim() ?? '',
     stats,
     range: document.querySelector('.activity-summary-range')?.textContent.trim() ?? '',
@@ -2323,6 +2323,15 @@ const activityState = await ev(`(async () => {
     commitCards: document.querySelectorAll('.activity-card--commit').length,
     days: document.querySelectorAll('.activity-day').length,
     empty: !!document.querySelector('.activity-feed-state'),
+    // 说明文字跟在标题同一行：标题右边界要落在说明左边界之前，且两者的顶边差在一行内
+    subtitleInline: (() => {
+      const title = document.querySelector('.activity-heading h1')?.getBoundingClientRect();
+      const note = document.querySelector('.activity-heading p')?.getBoundingClientRect();
+      if (!title || !note) return false;
+      return title.right <= note.left && Math.abs(title.top - note.top) < 16;
+    })(),
+    headingIcon: !!document.querySelector('.activity-heading-badge svg'),
+    navIcons: document.querySelectorAll('.workspace-switcher button svg').length,
   });
 })()`);
 await shot('18-activity.png');
@@ -2335,6 +2344,8 @@ await runGroup(
   add('默认是近 15 天', activity.range.indexOf('近 15 天') === 0, activity.range);
   add('时间线出现提交卡与日期分组', activity.commitCards > 0 && activity.days > 0, activity.commitCards + ' 卡 / ' + activity.days + ' 天');
   add('没有整页空态/错误态', !activity.empty, activity.empty ? 'empty' : 'ok');
+  add('说明文字跟在标题同一行', activity.subtitleInline, activity.subtitleInline ? 'inline' : 'wrapped');
+  add('标题与页签都带图标', activity.headingIcon && activity.navIcons >= 4, 'heading=' + activity.headingIcon + ' nav=' + activity.navIcons);
 `,
 );
 

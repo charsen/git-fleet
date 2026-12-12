@@ -291,7 +291,11 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
     <span class="sr-only" role="status">{{ hasNew ? '有新的动态' : '' }}</span>
     <header class="activity-header">
       <div class="activity-heading">
-        <h1>动态</h1>
+        <h1>
+          <!-- 与顶栏「动态」同一个图标：标题和导航对得上，也补一点页面质感 -->
+          <span class="activity-heading-badge"><Activity :size="15" aria-hidden="true" /></span>
+          动态
+        </h1>
         <p>所有仓库的提交和你在本应用里做过的 Git 操作。只读本地副本，不连接远端。</p>
       </div>
       <div class="activity-toolbar">
@@ -543,16 +547,39 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
   margin-bottom: 16px;
 }
 
+/* 标题与说明同一行：说明是标题的注解，不是第二段正文；窄了整体换行 */
+.activity-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
 .activity-heading h1 {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
   color: var(--color-text-strong);
   font-size: 1.35rem;
   font-weight: 500;
   letter-spacing: -.02em;
 }
 
+.activity-heading-badge {
+  width: 27px;
+  height: 27px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--color-brand) 26%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-brand) 13%, transparent);
+  color: var(--color-brand);
+}
+
 .activity-heading p {
-  margin: 5px 0 0;
+  margin: 0;
   color: var(--color-text-muted);
   font-size: .928571rem;
   line-height: 1.5;
