@@ -1721,6 +1721,8 @@ export interface RepositoryCommitHeatmap {
   additions: number;
   /** 所选时间段内的删除行，口径同 `additions` */
   deletions: number;
+  /** 该仓库的 numstat 失败；`additions/deletions` 不可信，界面应标记而不是显示 0 行 */
+  volumeFailed?: boolean;
 }
 
 /**
@@ -1844,6 +1846,8 @@ export interface CommitHeatmapData {
    * 放到后台，客户端看到这个标记就隔几秒补一次请求。缺省 / false 表示数字可信。
    */
   volumePending?: boolean;
+  /** 至少一个仓库的代码量统计失败；汇总数字只含成功部分 */
+  volumeFailed?: boolean;
   /** 非上班时间推算；没有提交时各项为 0 */
   overtime: CommitOvertimeSummary;
   /** 统计摘要 */

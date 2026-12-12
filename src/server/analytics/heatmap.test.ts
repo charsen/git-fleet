@@ -200,8 +200,8 @@ describe('aggregateCommitHeatmap', () => {
       unreadable: { count: 0, names: [], reason: null },
     });
     expect(result.byRepo).toEqual([
-      { repositoryId: 'alpha', repositoryName: 'Alpha', total: 3, lastCommitDate: '2026-03-05', additions: 3, deletions: 0 },
-      { repositoryId: 'beta', repositoryName: 'Beta', total: 2, lastCommitDate: '2026-03-09', additions: 2, deletions: 0 },
+      { repositoryId: 'alpha', repositoryName: 'Alpha', total: 3, lastCommitDate: '2026-03-05', additions: 3, deletions: 0, volumeFailed: false },
+      { repositoryId: 'beta', repositoryName: 'Beta', total: 2, lastCommitDate: '2026-03-09', additions: 2, deletions: 0, volumeFailed: false },
     ]);
     expect(result.byAuthor).toEqual([
       { name: 'Default Author', aliases: [], commits: 5, additions: 5, deletions: 0 },
@@ -348,6 +348,7 @@ describe('aggregateCommitHeatmap', () => {
       byAuthor: [],
       codeVolume: { additions: 0, deletions: 0, files: 0, excludedFiles: 0, binaryFiles: 0 },
       volumePending: false,
+      volumeFailed: false,
       overtime: {
         workMinutes: 0,
         offHoursMinutes: 0,

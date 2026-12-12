@@ -187,6 +187,8 @@ interface RepositoryScan {
   volume: ParsedCodeVolume;
   /** 代码量还在后台算，`volume` 是全零占位 */
   volumePending: boolean;
+  /** numstat 超时/失败：行数不可信，界面要标出来而不是当成 0 行 */
+  volumeFailed: boolean;
 }
 
 /**
@@ -543,6 +545,7 @@ async function readRepositoryDaily(
     log: null,
     volume: emptyCodeVolume(),
     volumePending: false,
+    volumeFailed: false,
   };
 
   let cwd: string;
@@ -581,6 +584,7 @@ async function readRepositoryDaily(
   const defer = deferVolume && !volumeReady && Boolean(signature);
 
   let failure: string | null = null;
+  let volumeFailed = false;
   const [log, volume] = await Promise.all([
     previous && refsUnchanged
       ? Promise.resolve(previous.log)
@@ -596,7 +600,10 @@ async function readRepositoryDaily(
     // 下一次请求必然判为「基线不够早」而走全量重扫，不会把空结果当成完整答案缓存下来。
     defer
       ? Promise.resolve(emptyVolumeScan(window.start))
-      : readCodeVolume(cwd, window, previous, refsUnchanged).catch(() => emptyVolumeScan(window.start)),
+      : readCodeVolume(cwd, window, previous, refsUnchanged).catch(() => {
+        volumeFailed = true;
+        return emptyVolumeScan(window.start);
+      }),
   ]);
 
   if (log === null) {
@@ -613,7 +620,7 @@ async function readRepositoryDaily(
     // 否则界面的「从未提交」会替一次失败背锅。
     const hasHead = await runGitText(cwd, ['rev-parse', '--verify', 'HEAD']).then(() => true).catch(() => false);
     if (!hasHead) return { ...empty, unreadable: false, reason: null };
-    return { ...empty, unreadable: true, reason: failure ?? '读取提交记录失败' };
+    return { ...empty, unreadable: true, reason: failure ?? '读取提交记录失败', volumeFailed };
   }
 
   if (defer) {
@@ -637,7 +644,7 @@ async function readRepositoryDaily(
     scheduleScanRecordSave(cwd, entry);
   }
 
-  return { ...empty, log, volume: volume.value };
+  return { ...empty, log, volume: volume.value, volumeFailed };
 }
 
 /**
@@ -737,6 +744,7 @@ async function runAggregate(
 
   let totalCommits = 0;
   let activeRepos = 0;
+  let volumeFailed = false;
   let firstDate: string | null = null;
   let lastDate: string | null = null;
 
@@ -753,6 +761,7 @@ async function runAggregate(
       if (result.reason) unreadableReasons.set(result.reason, (unreadableReasons.get(result.reason) ?? 0) + 1);
     }
     if (!result.log) continue;
+    if (result.volumeFailed) volumeFailed = true;
 
     // 「有提交记录的仓库数」按全历史算：它只用来判断「有没有东西可看」，
     // 若也跟着窗口走，用户把时间段收窄到没提交的一周，整页会退化成「暂无数据」。
@@ -796,6 +805,7 @@ async function runAggregate(
       lastCommitDate: result.log.lastDate,
       additions: result.volume.totals.additions,
       deletions: result.volume.totals.deletions,
+      volumeFailed: result.volumeFailed,
     });
 
     if (windowed.total === 0) continue;
@@ -833,6 +843,8 @@ async function runAggregate(
     codeVolume,
     // 有任何一个仓库的代码量还在后台算，整份数字就不可信，得让客户端回来再取一次
     volumePending: results.some((result) => result.volumePending),
+    // 有仓库 numstat 失败：汇总数字仍是「已成功部分」，界面要标出「部分失败」
+    volumeFailed,
     overtime: summarizeOvertime(allMinutes),
     summary: {
       totalCommits,

@@ -615,7 +615,7 @@ const repoRows = computed<RankingRow[]>(() => {
       metric: score(repo),
       display: rankDisplay(score(repo)),
       detail: byVolume
-        ? `${repo.total.toLocaleString()} 次提交`
+        ? `${repo.total.toLocaleString()} 次提交${repo.volumeFailed ? ' · 行数统计失败' : ''}`
         : `${volumeBreakdown(repo)} · ${rangeLabel.value}`,
     }));
 });
@@ -699,6 +699,7 @@ const volume = computed<CommitCodeVolumeSummary>(() => props.data?.codeVolume ??
  * 那会让人以为仓库里什么都没写。这里换成「统计中」，等服务端补取。
  */
 const volumePending = computed(() => props.data?.volumePending === true);
+const volumeFailed = computed(() => props.data?.volumeFailed === true);
 const volumePartsView = computed(() => volumeParts(volume.value));
 const volumeTotal = computed(() => totalLines(volume.value));
 const volumeAdditionsWidth = computed(() => `${volumePartsView.value[0]?.share ?? 0}%`);
@@ -1289,7 +1290,7 @@ onBeforeUnmount(() => {
         <section class="heatmap-card volume-card">
           <header class="heatmap-card-header">
             <h3><FileDiff :size="16" />代码量</h3>
-            <span class="heatmap-card-hint">{{ volumePending ? '统计中…' : `${rangeLabel} · 已剔除生成文件` }}</span>
+            <span class="heatmap-card-hint">{{ volumePending ? '统计中…' : volumeFailed ? `${rangeLabel} · 部分仓库统计失败` : `${rangeLabel} · 已剔除生成文件` }}</span>
           </header>
           <div class="volume-figure" :aria-busy="volumePending ? 'true' : undefined">
             <template v-if="volumePending">
