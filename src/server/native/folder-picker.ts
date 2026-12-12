@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { selectDirectory } from '../system/directory-picker.js';
+import { wasPickerCancelled } from '../system/picker-cancel.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -58,13 +59,6 @@ export function normalizePickedPath(stdout: string): string | null {
  * 用户点取消时 osascript 以 -128 退出；超时被我们杀掉同样等于“没选”。
  * 两者都不是故障，不该弹错误。
  */
-function wasCancelled(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const candidate = error as { killed?: boolean; signal?: string | null; stderr?: string };
-  if (candidate.killed || candidate.signal) return true;
-  return /User canceled|\(-128\)/i.test(candidate.stderr ?? '');
-}
-
 function failureDetail(error: unknown): string {
   if (!error || typeof error !== 'object') return '';
   const candidate = error as { stderr?: string; message?: string };
@@ -107,7 +101,7 @@ export async function pickFolder(prompt: string, options: PickFolderOptions = {}
     return normalizePickedPath(await runner(['-e', chooseFolderScript(prompt)], PICK_TIMEOUT_MS));
   } catch (error) {
     if (platform !== 'darwin') throw error;
-    if (wasCancelled(error)) return null;
+    if (wasPickerCancelled(error, 'darwin')) return null;
     throw httpError(`无法打开系统文件夹选择器${failureDetail(error)}`, 500);
   } finally {
     picking = false;

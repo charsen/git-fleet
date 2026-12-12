@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { wasPickerCancelled } from '../system/picker-cancel.js';
 import { escapeAppleScriptString } from './folder-picker.js';
 
 const execFileAsync = promisify(execFile);
@@ -85,13 +86,6 @@ export function filePickerCommand(
 }
 
 /** 用户取消时 osascript 以 -128 退出；超时被我们杀掉同样等于「没选」。 */
-function wasCancelled(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const candidate = error as { killed?: boolean; signal?: string | null; stderr?: string };
-  if (candidate.killed || candidate.signal) return true;
-  return /User canceled|\(-128\)/i.test(candidate.stderr ?? '');
-}
-
 function failureDetail(error: unknown): string {
   if (!error || typeof error !== 'object') return '';
   const candidate = error as { stderr?: string; message?: string; code?: string };
@@ -128,7 +122,7 @@ export async function pickFile(prompt: string = DEFAULT_FILE_PROMPT, options: Pi
     const stdout = await runner(command, args, PICK_TIMEOUT_MS);
     return stdout.trim() || null;
   } catch (error) {
-    if (wasCancelled(error)) return null;
+    if (wasPickerCancelled(error, 'darwin')) return null;
     throw Object.assign(new Error(`无法打开系统文件选择器${failureDetail(error)}`), { statusCode: 500 });
   } finally {
     picking = false;

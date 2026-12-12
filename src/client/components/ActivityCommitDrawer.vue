@@ -4,6 +4,7 @@ import { ArrowLeft, Check, Copy, ExternalLink, LoaderCircle } from 'lucide-vue-n
 import type { CommitDetail } from '../../shared/contracts';
 import { api } from '../api';
 import { displaySubject } from '../commit-subject';
+import { absoluteTime } from '../relative-time';
 import RepositoryChanges from './RepositoryChanges.vue';
 
 /** 从动态卡点进来的一次提交；仓库身份只用于取详情，展示以提交为主。 */
@@ -51,12 +52,6 @@ async function load(target: ActivityCommitTarget): Promise<void> {
 }
 
 const title = computed(() => displaySubject(detail.value?.subject || props.target.subject) || '（无提交说明）');
-
-function absoluteTime(iso: string | undefined): string {
-  if (!iso) return '时间未知';
-  const date = new Date(iso);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '时间未知';
-}
 
 /**
  * 键盘滚动。

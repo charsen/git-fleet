@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { wasPickerCancelled } from './picker-cancel.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -60,13 +61,6 @@ export function directoryPickerCommand(
   };
 }
 
-function wasCancelled(error: unknown, platform: NodeJS.Platform): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const candidate = error as { code?: number | string; stderr?: string };
-  if (platform === 'linux' && candidate.code === 1) return true;
-  return platform === 'darwin' && /User canceled|\(-128\)/i.test(candidate.stderr ?? '');
-}
-
 export async function selectDirectory(
   initialPath: string | null,
   platform: NodeJS.Platform = process.platform,
@@ -77,7 +71,7 @@ export async function selectDirectory(
     const { stdout } = await execFileAsync(command, args, { timeout: 5 * 60_000 });
     return stdout.trim() || null;
   } catch (error) {
-    if (wasCancelled(error, platform)) return null;
+    if (wasPickerCancelled(error, platform)) return null;
     // 带上 cause：原始错误里有 execFile 的 ENOENT / EACCES，排查时是唯一线索。
     throw new Error('无法打开系统目录选择器', { cause: error });
   }

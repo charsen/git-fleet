@@ -600,3 +600,10 @@
 
 - [x] **删除全仓零引用的导出**：`SortModeValue` / `OperationTypeFilterValue` / `OperationStateFilterValue`、`activityRangeKey`、`ResolveConflictsBulkRequest`、`InitializeBackupRequest`、`TrashLocalSessionResultItem`（扫描脚本同时覆盖 src、tests、scripts）。
 - [ ] 仅文件内使用的类型仍有 179 个带 `export`：纯表面收敛，触碰对应文件时顺手去掉，不单独大改。
+
+## 工具函数收敛（2026-12-13）
+
+- [x] **绝对时间**：动态卡与抽屉各自实现的 `absoluteTime` 合并到 `client/relative-time.ts`。
+- [x] **git 失败原因**：动态、热力图、会话备份三份 `gitFailureReason` 合并到 `server/git/failure.ts`，备份同步保留「未知错误」兜底。
+- [x] **选择器取消判定**：文件/文件夹/目录三个 `wasCancelled` 合并到 `server/system/picker-cancel.ts`，按平台区分退出码与 stderr。
+- [ ] `operationStateLabel` 在动态与工作台各有一份，但文案刻意不同（排队中/进行中/已跳过 vs 等待/执行中/跳过），不合并；若统一口径需先确认产品文案。

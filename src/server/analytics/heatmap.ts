@@ -2,6 +2,7 @@ import os from 'node:os';
 import { mapWithConcurrency } from '../concurrency.js';
 import type { AnalyticsRepositoryScope, CommitHeatmapData, RepositoriesConfig } from '../../shared/contracts.js';
 import { analyticsRepositoryScopeSchema } from '../../shared/schemas.js';
+import { gitFailureReason } from '../git/failure.js';
 import { runGitText } from '../git/runner.js';
 import { resolveRepositoryPath } from '../config/store.js';
 import {
@@ -194,13 +195,6 @@ interface RepositoryScan {
  * `runGitText` 用 stderr 作为 message，可能有多行（`fatal:` 后面还跟着提示）。
  * 只留第一行：界面上是卡片里的一行小字，多行会把版面撑开。
  */
-function gitFailureReason(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  const firstLine = text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
-  if (!firstLine) return 'git 命令执行失败';
-  return firstLine.length > 200 ? `${firstLine.slice(0, 200)}…` : firstLine;
-}
-
 /** 出现次数最多的失败原因；并列时取先遇到的那条。 */
 function pickMostCommonReason(reasons: Map<string, number>): string | null {
   let best: string | null = null;

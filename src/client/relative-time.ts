@@ -17,6 +17,15 @@ export interface RelativeTimeOptions {
   now?: number;
 }
 
+/**
+ * 绝对时间（本地格式）。缺失或无法解析时统一给占位，避免把 `Invalid Date` 画到界面上。
+ */
+export function absoluteTime(value: string | null | undefined, empty = '时间未知'): string {
+  if (!value) return empty;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : empty;
+}
+
 export function relativeTime(value: string | null | undefined, options: RelativeTimeOptions = {}): string {
   const empty = options.empty ?? '时间未知';
   if (!value) return empty;

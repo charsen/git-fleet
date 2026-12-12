@@ -13,6 +13,7 @@ import {
 } from '../../shared/activity-range.js';
 import { createSingleFlight, mapWithConcurrency } from '../concurrency.js';
 import { loadRepositories, resolveRepositoryPath } from '../config/store.js';
+import { gitFailureReason } from '../git/failure.js';
 import { runGit, runGitText } from '../git/runner.js';
 import { operationLogRetentionDaysValue } from '../operations/service.js';
 import { parseBranchDecorations, parseTagDecorations } from '../git/commits.js';
@@ -133,13 +134,6 @@ export function clearActivityCache(): void {
 }
 
 /** 从 git 的失败信息里取一行能直接给用户看的原因。 */
-function gitFailureReason(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  const firstLine = text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
-  if (!firstLine) return 'git 命令执行失败';
-  return firstLine.length > 200 ? firstLine.slice(0, 200) + '…' : firstLine;
-}
-
 const commitLogFormat = '--format=%H%x00%s%x00%an%x00%ae%x00%cI%x00%D';
 
 /**

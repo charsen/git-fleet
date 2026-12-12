@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { relativeTime } from './relative-time';
+import { absoluteTime, relativeTime } from './relative-time';
 
 const now = new Date('2026-07-30T12:00:00.000Z').getTime();
 const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -43,5 +43,15 @@ describe('relativeTime', () => {
     expect(relativeTime(new Date(now + 10 * minute).toISOString(), { now })).toBe('刚刚');
     expect(relativeTime(new Date(now).toISOString(), { now })).toBe('刚刚');
     expect(relativeTime(new Date(now - 5_000).toISOString(), { now })).toBe('5 秒前');
+  });
+});
+
+describe('absoluteTime', () => {
+  it('本地化展示，并保留调用方的占位', () => {
+    const iso = new Date(now).toISOString();
+    expect(absoluteTime(iso)).toBe(new Date(iso).toLocaleString());
+    expect(absoluteTime(null)).toBe('时间未知');
+    expect(absoluteTime(undefined, '—')).toBe('—');
+    expect(absoluteTime('这不是时间')).toBe('时间未知');
   });
 });

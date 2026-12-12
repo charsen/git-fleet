@@ -31,7 +31,7 @@ import {
   shortHash,
 } from '../activity';
 import { copyText } from '../clipboard';
-import { relativeTime } from '../relative-time';
+import { absoluteTime, relativeTime } from '../relative-time';
 import { hasActiveSelectionWithin } from '../click-guard';
 import { formatDuration } from '../presentation';
 import {
@@ -245,11 +245,6 @@ onBeforeUnmount(() => {
 
 function timeLabel(iso: string): string {
   return relativeTime(iso, { longAgo: 'date' });
-}
-
-function absoluteTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '时间未知';
 }
 
 function durationLabel(event: ActivityOperationEvent): string {

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { RepositoriesConfig, ScanCandidate } from '../../shared/contracts.js';
 import { isPathInside, loadRepositories } from '../config/store.js';
+import { gitFailureReason } from '../git/failure.js';
 import { runGit, runGitText } from '../git/runner.js';
 import { scanRoot } from '../git/scanner.js';
 import {
@@ -532,12 +533,6 @@ export async function remoteHead(backupPath: string, remoteName: string): Promis
   );
 }
 
-/** 超时 / spawn 失败时 runner 是 reject 而不是返回非零 exitCode；远端故障不能把整个同步带崩。 */
-function gitFailureReason(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.trim().split('\n')[0]?.slice(0, 200) || '未知错误';
-}
-
 /**
  * 取回另一台电脑的备份。连不上私有 Git（离线、断网、临时故障）不算失败——
  * 本机备份才是这次同步的主要目的，远端拿不到就先只在本机做。
@@ -555,7 +550,8 @@ export async function fetchBackupRemote(backupPath: string, remoteName: string):
   } catch (error) {
     // 黑洞网络会让 fetch 挂到超时才 reject；这条路径必须降级成「这次离线」，
     // 否则 publish 永远到不了，本机备份也跟着没做。
-    return gitFailureReason(error);
+    // 超时 / spawn 失败时 runner 是 reject 而不是返回非零 exitCode；远端故障不能把整个同步带崩。
+    return gitFailureReason(error, '未知错误');
   }
   if (result.exitCode === 0) return null;
   // 远端还是空仓库：正常的首次同步情形，不用提示。
@@ -606,7 +602,8 @@ export async function pushBackup(backupPath: string, remoteName: string): Promis
     );
   } catch (error) {
     // 推送超时同样只能算「没上传」：本机备份已经提交好了。
-    return gitFailureReason(error);
+    // 超时 / spawn 失败时 runner 是 reject 而不是返回非零 exitCode；远端故障不能把整个同步带崩。
+    return gitFailureReason(error, '未知错误');
   }
   if (result.exitCode === 0) {
     await runGit(backupPath, ['update-ref', `refs/remotes/${remoteName}/${branch}`, head], 30_000);
