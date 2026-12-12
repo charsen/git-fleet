@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CommitPreview, RepositoryConfig } from '../../shared/contracts.js';
-import { aiCommitPolicy, aiProviderStatus, suggestCommit } from './provider.js';
+import { aiCommitPolicy, aiProviderStatus, readDeepSeekApiKey, saveDeepSeekApiKey, suggestCommit } from './provider.js';
 
 const repository: RepositoryConfig = {
   id: 'provider-test',
@@ -22,6 +22,7 @@ const preview: CommitPreview = {
   stat: ' README.md | 1 +',
   patch: 'diff --git a/README.md b/README.md\n+updated',
   truncated: false,
+  sensitive: false,
 };
 
 afterEach(() => {
@@ -41,6 +42,27 @@ describe('AI commit provider', () => {
       model: 'deepseek-test',
       keyError: null,
     });
+  });
+
+  it('拒绝含空白字符的 API Key，并把它当作不可用而不是发出去', async () => {
+    await expect(saveDeepSeekApiKey('sk-secret-AAAA\nBBBB')).rejects.toThrow('空白');
+    vi.stubEnv('GIT_FLEET_AI_API_KEY', 'sk-secret-AAAA\nBBBB');
+    const state = await readDeepSeekApiKey();
+    expect(state.apiKey).toBeNull();
+    expect(state.error).toContain('空白');
+  });
+
+  it('地址里带凭据时回退本地，响应里不回显凭据', async () => {
+    vi.stubEnv('GIT_FLEET_AI_ENABLED', 'true');
+    vi.stubEnv('GIT_FLEET_AI_API_KEY', 'test-key');
+    vi.stubEnv('GIT_FLEET_AI_BASE_URL', 'https://user:pass@example.test');
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const suggestion = await suggestCommit(process.cwd(), repository, preview, 'zh-CN');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(suggestion.summary).toContain('凭据');
+    expect(suggestion.summary).not.toContain('pass');
   });
 
   it('accepts a null optional scope from OpenAI-compatible responses', async () => {
@@ -173,7 +195,7 @@ describe('AI commit provider', () => {
 
     expect(suggestion.source).toBe('local');
     expect(suggestion.aiPolicy.mode).toBe('local-fallback');
-    expect(suggestion.summary).toContain('AI 请求失败：429');
+    expect(suggestion.summary).toContain('AI 请求失败（HTTP 429）');
     expect(suggestion.summary).toContain('回退到本地规则');
   });
 });

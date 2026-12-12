@@ -6,7 +6,7 @@ import { commitSelection, fileStageAction } from './repository-workspace';
 
 const scopes: ReturnType<typeof effectScope>[] = [];
 afterEach(() => scopes.splice(0).forEach(scope => scope.stop()));
-const preview = (fingerprint = 'a'): CommitPreview => ({ fingerprint, files: ['a.ts'], stat: '', patch: '', truncated: false });
+const preview = (fingerprint = 'a'): CommitPreview => ({ fingerprint, files: ['a.ts'], stat: '', patch: '', truncated: false, sensitive: false });
 const suggestion = (fingerprint = 'a'): CommitSuggestion => ({ fingerprint, message: 'feat: generated', subject: 'feat: generated', body: [], summary: '', source: 'local', aiPolicy: { mode: 'local-disabled', label: '本地', detail: '本地生成' } });
 function deferred<T>() {
   let resolve!: (value: T) => void;

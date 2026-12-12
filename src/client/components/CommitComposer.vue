@@ -10,7 +10,7 @@ const expanded = ref(false);
 const description = computed(() => props.message.slice(props.message.indexOf('\n') < 0 ? props.message.length : props.message.indexOf('\n') + 1).replace(/^\n/, ''));
 const title = computed(() => props.message.split('\n')[0] ?? '');
 const policy = computed(() => props.suggestion?.aiPolicy ?? props.preview?.aiPolicy);
-const canSubmit = computed(() => props.ready && !props.busy && !props.suggesting && !props.blocker && Boolean(title.value.trim()));
+const canSubmit = computed(() => props.ready && !props.busy && !props.suggesting && !props.blocker && !props.needsReview && Boolean(title.value.trim()));
 /**
  * 当前文案是否仍是「刚生成、尚未手改」的草稿（用于 AI 生成落款）。
  * 生成结果写进 message 后用户一编辑就对不上，落款随之消失，转为「已手动修改」。

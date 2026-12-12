@@ -7237,6 +7237,11 @@ async function submitCommit(): Promise<void> {
   const preview = composer.preview.value;
   const message = composer.message.value;
   if (!repository || !preview || !composer.ready.value || composer.suggesting.value || commitBlocker.value || !message.split('\n')[0]?.trim()) return;
+  // 暂存区在生成文案后变过：旧 AI 文案描述的不是这次要提交的内容，先重新生成。
+  if (composer.needsReview.value) {
+    actionError.value = '暂存区已变化，请重新生成或手动确认 AI 文案后再提交';
+    return;
+  }
   // detached HEAD 上提交不会属于任何分支，切走后只能从 Reflog 找回：提交前明确确认一次。
   if (repository.detached) {
     const accepted = await requestConfirmation({

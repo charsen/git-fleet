@@ -14,7 +14,9 @@ import {
   discardTrackedChanges,
   discardUncommittedFiles,
   fileDiff,
+  hasSensitivePath,
   listRepositoryFiles,
+  redactPatch,
   resolveCurrentFileAction,
   resolveFileIds,
   stageFiles,
@@ -637,6 +639,61 @@ describe('batch delete of uncommitted files', () => {
     expect(result.trashed.sort()).toEqual(['a.txt', 'b.txt']);
     expect(result.failed).toEqual([]);
     expect(moveToTrash).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AI redaction and sensitive paths', () => {
+  it('遮住带引号的值、变体键名、私钥块、JWT、URL 凭据和 YAML 块标量', () => {
+    const patch = [
+      '+password = "hunter2"',
+      '+  "password": "hunter2",',
+      '+SECRET_KEY_BASE=abcdef',
+      '+DB_PASS=hunter2',
+      '+mysql://root:hunter2@db/app',
+      '+authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123',
+      '+AKIAABCDEFGHIJKLMNOP',
+      '+-----BEGIN OPENSSH PRIVATE KEY-----',
+      '+b3BlbnNzaC1rZXk=',
+      '+-----END OPENSSH PRIVATE KEY-----',
+      '+password: |',
+      '+  hunter2',
+      '+safe_variable = 1',
+    ].join('\n');
+    const redacted = redactPatch(patch);
+    expect(redacted).not.toContain('hunter2');
+    expect(redacted).not.toContain('abcdef');
+    expect(redacted).not.toContain('b3BlbnNzaC1rZXk=');
+    expect(redacted).not.toContain('AKIAABCDEFGHIJKLMNOP');
+    expect(redacted).toContain('[REDACTED');
+    expect(redacted).toContain('+safe_variable = 1');
+  });
+
+  it('重命名的敏感文件按旧路径与新路径一起判断', async () => {
+    const repositoryPath = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-rename-sensitive-'));
+    temporaryDirectories.push(repositoryPath);
+    await git(repositoryPath, ['init', '--initial-branch=master']);
+    await git(repositoryPath, ['config', 'user.name', 'Git Fleet Test']);
+    await git(repositoryPath, ['config', 'user.email', 'git-fleet@example.test']);
+    await writeFile(path.join(repositoryPath, '.env'), 'API_TOKEN=abc\nKEEP=1\nOTHER=2\n');
+    await git(repositoryPath, ['add', '.']);
+    await git(repositoryPath, ['-c', 'commit.gpgSign=false', 'commit', '-m', 'base']);
+    await git(repositoryPath, ['mv', '.env', 'notes.txt']);
+    // 只改一个值、保留另一行，让 Git 真正按重命名处理（R），而不是 D + A。
+    await writeFile(path.join(repositoryPath, 'notes.txt'), 'API_TOKEN=xyz\nKEEP=1\nOTHER=2\n');
+    await git(repositoryPath, ['add', '-A']);
+
+    const preview = await commitPreview(repositoryPath);
+    expect(preview.files).toEqual(['notes.txt']);
+    // --name-only 只给 notes.txt；敏感判断必须看到被重命名的 .env。
+    expect(preview.sensitive).toBe(true);
+  });
+
+  it('敏感路径覆盖变体、重命名两端与常见密钥文件', () => {
+    for (const path of ['.env', 'prod.env', '.env.local', 'secrets.yaml', 'secrets.json', 'id_ecdsa',
+      'service-account.json', 'kubeconfig', '.netrc', 'apple.p8', '密码.env', 'deploy/private.pem']) {
+      expect(hasSensitivePath([path]), path).toBe(true);
+    }
+    expect(hasSensitivePath(['src/app.ts', 'README.md'])).toBe(false);
   });
 });
 

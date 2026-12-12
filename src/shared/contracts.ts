@@ -984,6 +984,8 @@ export interface CommitPreview {
   stat: string;
   patch: string;
   truncated: boolean;
+  /** 暂存区里是否包含敏感路径（含重命名的旧路径）；AI 闸门直接用它。 */
+  sensitive: boolean;
   aiPolicy?: AiCommitPolicy;
 }
 

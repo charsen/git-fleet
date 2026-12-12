@@ -653,19 +653,47 @@ export async function stagedFingerprint(cwd: string): Promise<string> {
 
 export async function commitPreview(cwd: string): Promise<CommitPreview> {
   const fingerprintBefore = await stagedFingerprint(cwd);
-  const [names, stat, patchResult] = await Promise.all([
-    runGitText(cwd, ['diff', '--cached', '--name-only', '-z']),
+  const [nameStatus, stat, patchResult] = await Promise.all([
+    runGitText(cwd, ['diff', '--cached', '--name-status', '-z']),
     runGitText(cwd, ['diff', '--cached', '--stat', '--stat-count=200', '--no-color']),
     runGit(cwd, ['diff', '--cached', '--no-ext-diff', '--no-color'], 15_000, undefined, maxPatchBytes),
   ]);
   const fingerprintAfter = await stagedFingerprint(cwd);
   if (fingerprintBefore !== fingerprintAfter) throw conflictError('暂存区已变化或分支/HEAD 已切换，请重新预览');
-  const files = names.split('\0').filter(Boolean);
+  // --name-only 只给重命名的目标路径。旧路径（可能是 .env / id_rsa）里同样有内容，
+  // 敏感文件闸门必须同时看两端，所以这里解析 --name-status 并保留全部路径。
+  const changedPaths: string[] = [];
+  const files: string[] = [];
+  const fields = nameStatus.split('\0');
+  for (let index = 0; index < fields.length;) {
+    const status = fields[index];
+    if (!status) {
+      index += 1;
+      continue;
+    }
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const from = fields[index + 1];
+      const to = fields[index + 2];
+      if (from) changedPaths.push(from);
+      if (to) {
+        changedPaths.push(to);
+        files.push(to);
+      }
+      index += 3;
+      continue;
+    }
+    const path = fields[index + 1];
+    if (path) {
+      changedPaths.push(path);
+      files.push(path);
+    }
+    index += 2;
+  }
   if (files.length === 0) throw conflictError('暂存区为空，没有可提交内容');
   if (patchResult.exitCode !== 0) throw new Error(patchResult.stderr || '读取 staged diff 失败');
   const truncated = patchResult.stdoutTruncated;
   const patch = patchResult.stdout.toString('utf8');
-  return { fingerprint: fingerprintAfter, files, stat, patch, truncated };
+  return { fingerprint: fingerprintAfter, files, stat, patch, truncated, sensitive: hasSensitivePath(changedPaths) };
 }
 
 export async function commitStaged(cwd: string, message: string, fingerprint: string): Promise<CommitExecution> {
@@ -685,15 +713,44 @@ export async function commitStaged(cwd: string, message: string, fingerprint: st
 export function hasSensitivePath(files: string[]): boolean {
   return files.some((file) => {
     const baseName = file.split('/').at(-1) ?? file;
-    return (
-      /^(\.env(?:\..*)?|id_rsa|id_ed25519|credentials?|secrets?|.*\.(?:pem|key|p12|pfx))$/i.test(baseName) ||
-      /(^|[._-])(token|secret|password|credentials?)([._-]|$)/i.test(baseName)
-    );
+    // .env 系列：.env / .env.local / prod.env；.envrc 单列。
+    if (/(^|\.)env(\..*)?$/i.test(baseName) || /^\.envrc$/i.test(baseName)) return true;
+    if (/^(id_(rsa|dsa|ecdsa|ed25519)|known_hosts|\.netrc|\.npmrc|\.pypirc|kubeconfig|deepseek_token)$/i.test(baseName)) return true;
+    if (/^(secrets?|credentials?|service[-_]?account[^/]*)(\.[a-z0-9]+)?$/i.test(baseName)) return true;
+    if (/\.(pem|key|p12|pfx|p8|jks|keystore)$/i.test(baseName)) return true;
+    return /(^|[._-])(token|secret|passw(?:or)?d|pass|credential|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)([._-]|$)/i.test(baseName);
   });
 }
 
+/**
+ * 「脱敏」必须是保守的：宁可多遮，也不能把用户以为遮过的密钥发出去。
+ * 覆盖私钥块、带凭据的 URL、JWT、云访问密钥，以及「键名里含敏感词」=
+ * 后面带引号/不带引号的值；YAML 块标量只遮第一行会漏掉正文，单独处理。
+ */
 export function redactPatch(patch: string): string {
-  return patch
-    .replace(/(api[_-]?key|token|password|secret)(\s*[=:]\s*)[^\s"']+/gi, '$1$2[REDACTED]')
-    .replace(/https?:\/\/[^\s/@]+@/g, 'https://[REDACTED]@');
+  let output = patch;
+  output = output.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    '[REDACTED PRIVATE KEY]',
+  );
+  output = output.replace(
+    /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^/\s:@]*):(?:[^/\s@]*)@/gi,
+    '$1[REDACTED]@',
+  );
+  // Authorization 必须比 JWT 先跑：否则 JWT 先换成带空格的占位符，
+  // 这里按「到空白为止」取值只吃掉前半截，留下 `JWT]`。
+  output = output.replace(/(authorization\s*:\s*(?:bearer\s+)?)[^\s"'\n]+/gi, '$1[REDACTED]');
+  output = output.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED JWT]');
+  output = output.replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED CLOUD KEY]');
+  // YAML 块标量必须先处理：先用普通键值规则会把 `|` 遮掉，后面的正文却留下了。
+  // diff 里续行带 `+` 前缀，缩进判断要把它算进去。
+  output = output.replace(
+    /([A-Za-z0-9_.-]*(?:secret|token|passw(?:or)?d|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*\s*:\s*[|>][^\n]*\n)((?:[+ ]?[ \t]+[^\n]*\n?)+)/gi,
+    '$1[REDACTED]\n',
+  );
+  output = output.replace(
+    /([A-Za-z0-9_.-]*(?:secret|token|passw(?:or)?d|pass|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]*["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"'\n]+)/gi,
+    '$1[REDACTED]',
+  );
+  return output;
 }
