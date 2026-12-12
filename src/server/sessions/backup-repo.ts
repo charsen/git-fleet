@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { access, chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -129,7 +129,15 @@ export async function loadBackupBinding(options: BackupRepoOptions = {}): Promis
   const bindingPath = resolveBindingPath(options);
   const raw = await readFile(bindingPath, 'utf8').catch(() => null);
   if (!raw) return null;
-  const parsed = backupBindingSchema.safeParse(JSON.parse(raw));
+  // 手写/截断的配置不能让整个功能 500：解析失败按「未连接」处理，
+  // 用户重新初始化时会原子覆盖这份文件，从而在应用内自愈。
+  let document: unknown;
+  try {
+    document = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const parsed = backupBindingSchema.safeParse(document);
   if (!parsed.success) {
     throw new BackupRepoError('本机的会话备份配置无法识别。请删除后重新设置备份位置。');
   }
@@ -268,7 +276,8 @@ export async function assertBackupOwnership(backupPath: string): Promise<void> {
 
 /** 仓库里除了 .git 之外什么都没有，也没有任何提交。 */
 export async function isPristineRepository(repositoryPath: string): Promise<boolean> {
-  const entries = (await readdir(repositoryPath)).filter((name) => name !== '.git');
+  // .DS_Store 是 Finder 的副作用，不该让「刚 clone 的空仓库」被当成有内容。
+  const entries = (await readdir(repositoryPath)).filter((name) => name !== '.git' && name !== '.DS_Store');
   if (entries.length > 0) return false;
   return !(await runGitText(repositoryPath, ['rev-parse', '--verify', 'HEAD']).catch(() => ''));
 }
@@ -306,9 +315,22 @@ const ownedTopLevelEntries = new Set(['.git', markerFileName, sessionsDirectoryN
 export async function claimBackupOwnership(backupPath: string): Promise<string[]> {
   const removed: string[] = [];
   for (const name of await readdir(backupPath)) {
-    if (ownedTopLevelEntries.has(name)) continue;
-    await rm(path.join(backupPath, name), { recursive: true, force: true });
-    removed.push(name);
+    const target = path.join(backupPath, name);
+    if (!ownedTopLevelEntries.has(name)) {
+      await rm(target, { recursive: true, force: true });
+      removed.push(name);
+      continue;
+    }
+    // 名字在允许清单里不代表类型正确：远端可能带来 sessions 符号链接或
+    // 指向别处的 fleet.json。删掉链接本身（不跟随）让后续写入回到备份仓内。
+    const info = await lstat(target).catch(() => null);
+    const expected = name === sessionsDirectoryName ? info?.isDirectory() === true
+      : name === markerFileName ? info?.isFile() === true
+        : true; // .git 不动：它可能是 worktree 的 gitdir 文件
+    if (!expected) {
+      await rm(target, { recursive: true, force: true });
+      removed.push(name);
+    }
   }
   const markerPath = path.join(backupPath, markerFileName);
   if (!(await exists(markerPath))) {
@@ -404,7 +426,12 @@ export async function initializeBackup(
 ): Promise<BackupStatus> {
   const now = options.now ?? new Date();
 
-  const requestedPath = path.resolve(input.backupPath?.trim() || suggestedBackupPath(options));
+  const requestedInput = input.backupPath?.trim();
+  // 相对路径会随启动目录变化，绑定后同一份配置在不同 cwd 下指向不同位置。
+  if (requestedInput && !path.isAbsolute(requestedInput)) {
+    throw new BackupRepoError('备份目录需要使用绝对路径。');
+  }
+  const requestedPath = path.resolve(requestedInput || suggestedBackupPath(options));
   await assertSafeLocation(requestedPath, options);
   const backupPath = await ensureRepository(requestedPath, input.upgradeLegacy === true);
   await assertSafeLocation(backupPath, options);

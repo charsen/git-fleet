@@ -42,6 +42,14 @@ export async function appendRepositoryConfig(
     throw invalidRequestError(`配置路径不是 Git worktree 根目录：${candidatePath}`);
   }
   if (!isPathInside(rootPath, topLevel)) throw new Error('Git worktree 超出允许的根目录');
+  // 用户可能选的是仓库里的子目录；注册时必须确认它就是 worktree 顶层，
+  // 否则会静默把父仓库登记进来（使用期 managedRepository 又会拒绝，前后矛盾）。
+  const samePath = process.platform === 'darwin' || process.platform === 'win32'
+    ? topLevel.toLowerCase() === candidatePath.toLowerCase()
+    : topLevel === candidatePath;
+  if (!samePath) {
+    throw invalidRequestError(`请选择 Git 仓库的根目录：这个目录的仓库根是 ${topLevel}`);
+  }
   if ((await configuredRepositoryPaths(config)).includes(topLevel)) throw conflictError('该仓库已经在列表中');
 
   const name = input.name || path.basename(topLevel);

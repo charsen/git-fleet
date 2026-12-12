@@ -128,7 +128,12 @@ const yamlCache = new Map<string, { stamp: string; value: unknown }>();
 async function readYaml<T>(filePath: string, fallback: T, parseValue: (value: unknown) => T): Promise<T> {
   const directory = path.dirname(filePath);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await stat(filePath).catch(() => null);
+  // 只有「文件不存在」才是首次运行。stat 的其它失败（权限、I/O）必须原样抛出：
+  // 否则一次 EACCES 就会把现有配置当成缺失，用默认值覆盖 roots/repositories。
+  const info = await stat(filePath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
   if (!info) {
     await writeYamlAtomic(filePath, fallback);
     return structuredClone(fallback);
@@ -210,7 +215,9 @@ export function resolveRepositoryPath(config: RepositoriesConfig, repository: Re
 
 export function isPathInside(rootPath: string, candidatePath: string): boolean {
   const relative = path.relative(rootPath, candidatePath);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  // `..foo` 是合法子路径，不是上级目录；只有恰好 `..` 或以 `../` 开头才算越界。
+  if (relative === '') return true;
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 export { appRoot };

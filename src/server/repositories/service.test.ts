@@ -52,6 +52,27 @@ describe('repository configuration service', () => {
     ).rejects.toThrow('已经在列表中');
   });
 
+  it('拒绝注册仓库里的子目录，并指出真正的仓库根', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-repository-subdir-'));
+    temporaryDirectories.push(root);
+    const repositoryPath = path.join(root, 'demo');
+    await mkdir(path.join(repositoryPath, 'src'), { recursive: true });
+    await execFileAsync('git', ['init', repositoryPath]);
+    const config: RepositoriesConfig = {
+      version: 1,
+      settings: { roots: { test: root }, defaultRemote: 'origin', scanDepth: 2, localScanConcurrency: 2, networkConcurrency: 1 },
+      repositories: [],
+    };
+
+    await expect(appendRepositoryConfig(config, {
+      rootId: 'test',
+      relativePath: 'demo/src',
+      name: 'src',
+      group: 'Tests',
+    })).rejects.toThrow('请选择 Git 仓库的根目录');
+    expect(config.repositories).toHaveLength(0);
+  });
+
   it('preserves a valid repository path that ends with a space', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-repository-space-'));
     temporaryDirectories.push(root);

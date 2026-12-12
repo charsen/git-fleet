@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SessionProvider } from '../../shared/sessions.js';
 import type { BackupSessionMeta } from '../../shared/session-sync.js';
@@ -37,6 +37,27 @@ export function assertSafeSessionId(providerSessionId: string): string {
     throw new BackupStoreError(`会话 ID 无法安全地作为文件名保存：${providerSessionId}`);
   }
   return providerSessionId;
+}
+
+/**
+ * `sessions` 必须是备份仓里的真实目录。
+ *
+ * 远端可能带来一个 `sessions -> /somewhere` 的符号链接（Git 会把它原样 checkout 出来，
+ * `clean -fd` 也不会删），之后所有会话写入都会顺着它落到备份仓之外。读路径同样会
+ * 被带出去，所以读、写、列表、墓碑都在入口核对一次类型。
+ */
+async function assertSessionsDirectorySafe(backupPath: string): Promise<void> {
+  const root = path.join(backupPath, sessionsDirectoryName);
+  const info = await lstat(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (info?.isSymbolicLink()) {
+    throw new BackupStoreError('备份仓里的 sessions 是符号链接，已拒绝读写；请在备份仓里删除这个链接后重试');
+  }
+  if (info && !info.isDirectory()) {
+    throw new BackupStoreError('备份仓里的 sessions 不是目录，已拒绝读写');
+  }
 }
 
 function sessionDirectory(backupPath: string, provider: SessionProvider): string {
@@ -85,6 +106,7 @@ const metaReadConcurrency = 16;
  * 直接冲掉整张列表，而 schema 校验失败本来就是跳过的，两种失败不该有两种待遇。
  */
 export async function listBackupSessions(backupPath: string): Promise<BackupSessionEntry[]> {
+  await assertSessionsDirectorySafe(backupPath);
   const entries: BackupSessionEntry[] = [];
   for (const provider of ['claude', 'codex'] as const) {
     const directory = sessionDirectory(backupPath, provider);
@@ -126,6 +148,7 @@ export async function readBackupTranscript(
   provider: SessionProvider,
   providerSessionId: string,
 ): Promise<string | null> {
+  await assertSessionsDirectorySafe(backupPath);
   return readIfExists(transcriptPath(backupPath, provider, providerSessionId));
 }
 
@@ -168,6 +191,7 @@ export interface WriteBackupSessionInput {
 
 /** 写入一条会话备份：原文 + 说明。同一条会话重复写入是覆盖，不留历史副本（历史交给 git）。 */
 export async function writeBackupSession(input: WriteBackupSessionInput): Promise<BackupSessionMeta> {
+  await assertSessionsDirectorySafe(input.backupPath);
   const target = transcriptPath(input.backupPath, input.provider, input.providerSessionId);
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   // provider 正在写最后一行时，只备份到上一个换行为止。
@@ -222,6 +246,7 @@ export async function writeBackupTombstone(input: {
   now: Date;
   previous?: BackupSessionMeta | null;
 }): Promise<BackupSessionMeta> {
+  await assertSessionsDirectorySafe(input.backupPath);
   const timestamp = input.now.toISOString();
   const meta = backupSessionMetaSchema.parse({
     schemaVersion: 1,

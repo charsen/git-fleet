@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -126,6 +126,25 @@ describe('config parse cache', () => {
     );
     const reloaded = await loadRepositories();
     expect(reloaded.settings.roots).toEqual({ external: '/tmp/external-root' });
+  });
+});
+
+describe('config read failures', () => {
+  it('配置文件因权限读不到时原样保留，不会被默认值覆盖', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'git-fleet-config-eacces-'));
+    vi.stubEnv('GIT_FLEET_HOME', home);
+    vi.resetModules();
+    const { loadRepositories } = await import('./store.js');
+    await loadRepositories();
+    const file = path.join(home, 'config', 'repositories.yaml');
+    const before = await readFile(file, 'utf8');
+    await chmod(path.dirname(file), 0o000);
+    try {
+      await expect(loadRepositories()).rejects.toThrow();
+    } finally {
+      await chmod(path.dirname(file), 0o700);
+    }
+    expect(await readFile(file, 'utf8')).toBe(before);
   });
 });
 

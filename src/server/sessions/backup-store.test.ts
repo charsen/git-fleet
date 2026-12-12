@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -39,6 +39,27 @@ describe('assertSafeSessionId', () => {
     expect(() => assertSafeSessionId('a/b')).toThrow(BackupStoreError);
     expect(() => assertSafeSessionId('')).toThrow(BackupStoreError);
     expect(assertSafeSessionId('0f2b1c84-6d3a-4e91-b7c5-2ad9e6f10b33')).toBe('0f2b1c84-6d3a-4e91-b7c5-2ad9e6f10b33');
+  });
+});
+
+describe('backup directory shape', () => {
+  it('sessions 是符号链接时拒绝写入，不会落到备份仓之外', async () => {
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'fleet-backup-outside-'));
+    try {
+      await symlink(outside, path.join(backupPath, 'sessions'));
+      await expect(writeBackupSession({
+        backupPath,
+        provider: 'claude',
+        providerSessionId: 'escape-1',
+        content: '{"a":1}\n',
+        device: '公司 Mac',
+        now: new Date('2026-07-30T12:00:00.000Z'),
+        details,
+      })).rejects.toThrow('符号链接');
+      expect(await readdir(outside)).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
 

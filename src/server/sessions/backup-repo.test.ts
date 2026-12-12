@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import {
   BackupRepoError,
   alignToRemote,
   backupStatus,
+  claimBackupOwnership,
   commitAll,
   deviceName,
   fetchBackupRemote,
@@ -99,6 +100,48 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(workspace, { recursive: true, force: true });
+});
+
+describe('binding and backup repository robustness', () => {
+  it('绑定文件不是合法 JSON 时按未连接处理，不会让接口 500', async () => {
+    await mkdir(path.dirname(bindingPath), { recursive: true });
+    await writeFile(bindingPath, '{ this is not json');
+    const status = await backupStatus(options());
+    expect(status.configured).toBe(false);
+  });
+
+  it('备份目录只接受绝对路径', async () => {
+    await expect(initializeBackup({ backupPath: 'relative/backup' }, options())).rejects.toThrow('绝对路径');
+  });
+
+  it('只有 .DS_Store 的空仓库仍算干净', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'fleet-backup-dsstore-'));
+    try {
+      await runGitText(directory, ['init', '--initial-branch=main']);
+      await writeFile(path.join(directory, '.DS_Store'), 'finder junk');
+      const status = await initializeBackup({ backupPath: directory }, options());
+      expect(status.configured).toBe(true);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('认领所有权时清掉符号链接形式的 sessions，不跟随到备份仓外', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'fleet-backup-claim-'));
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'fleet-backup-claim-outside-'));
+    try {
+      await runGitText(directory, ['init', '--initial-branch=main']);
+      await writeFile(path.join(directory, 'fleet.json'), JSON.stringify({ schemaVersion: 1, kind: 'moo-fleet-session-backup' }) + '\n');
+      await symlink(outside, path.join(directory, 'sessions'));
+      const removed = await claimBackupOwnership(directory);
+      expect(removed).toContain('sessions');
+      expect(await exists(path.join(directory, 'sessions'))).toBe(false);
+      expect(await readdir(outside)).toEqual([]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('initializeBackup', () => {
