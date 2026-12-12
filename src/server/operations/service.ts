@@ -608,23 +608,28 @@ export function operationLogRetentionDaysValue(): number {
   return operationLogRetentionDays;
 }
 
-/**
- * 操作日志的轻量签名：文件名 + 大小 + mtime。
- *
- * 动态页每次重建不必重读几十 MB 日志：签名没变就复用上次筛好的事件。
- * 任何追加（大小/mtime 变）、新建或清理日志文件都会改变签名。
- */
-export async function operationLogSignature(): Promise<string> {
+export interface OperationLogSnapshot {
+  name: string;
+  path: string;
+  size: number;
+  mtimeMs: number;
+  /** 文件替换检测；部分平台为 0 时退化为 size/mtime 判断 */
+  ino: number;
+}
+
+/** 当前操作日志分片的路径、大小与修改时间；动态页据此做增量读取。 */
+export async function operationLogSnapshots(): Promise<OperationLogSnapshot[]> {
   const files = await operationLogFiles();
-  const parts = await Promise.all(files.map(async (file) => {
+  const snapshots = await Promise.all(files.map(async (file) => {
     try {
-      const info = await stat(path.join(operationLogDirectory, file.name));
-      return file.name + ':' + info.size + ':' + info.mtimeMs;
+      const filePath = path.join(operationLogDirectory, file.name);
+      const info = await stat(filePath);
+      return { name: file.name, path: filePath, size: info.size, mtimeMs: info.mtimeMs, ino: info.ino };
     } catch {
-      return file.name + ':missing';
+      return null;
     }
   }));
-  return parts.join('|');
+  return snapshots.filter((snapshot): snapshot is OperationLogSnapshot => snapshot !== null);
 }
 
 export interface OperationHistoryRangeOptions {

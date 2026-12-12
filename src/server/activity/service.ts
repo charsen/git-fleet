@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { readFile } from 'node:fs/promises';
 import type {
   ActivityFeedData,
   ActivityFeedEvent,
@@ -14,7 +15,7 @@ import { mapWithConcurrency } from '../concurrency.js';
 import { loadRepositories, resolveRepositoryPath } from '../config/store.js';
 import { runGit, runGitText } from '../git/runner.js';
 import { parseBranchDecorations, parseTagDecorations } from '../git/commits.js';
-import { operationLogRetentionDaysValue, operationLogSignature, readOperationHistorySince } from '../operations/service.js';
+import { operationLogRetentionDaysValue, operationLogSnapshots } from '../operations/service.js';
 import {
   buildActivityEvents,
   decodeActivityCursor,
@@ -62,11 +63,22 @@ interface CommitScanCacheEntry {
 const commitScanCache = new Map<string, CommitScanCacheEntry>();
 
 /**
- * 已按动态口径过滤好的操作记录缓存。日志没变就不重复解析几万行 JSON。
- * 覆盖整段保留期（默认 30 天），各范围请求自己再按窗口起点裁剪。
+ * 操作日志的按文件增量缓存。
+ *
+ * 日志是 append-only 的：记录每个文件已读到的字节偏移和已筛出的记录，下次只解析
+ * 新增的尾巴。自动 Fetch 每十几分钟写一轮、每次几十条，若整段重读 30 天日志，
+ * 一次重建要多花几十毫秒；增量读取后只解析这几十行。
  */
-const operationScanCacheTtlMs = 10 * 60_000;
-let operationScanCache: { signature: string; records: OperationRecord[]; savedAt: number } | null = null;
+interface OperationFileCacheEntry {
+  size: number;
+  mtimeMs: number;
+  ino: number;
+  /** 已消费到的字节偏移（总在完整行之后） */
+  offset: number;
+  records: OperationRecord[];
+}
+
+const operationFileCache = new Map<string, OperationFileCacheEntry>();
 
 export interface ActivityQuery {
   days: ActivityRangeDays;
@@ -124,7 +136,7 @@ function rememberCache(key: string, base: ActivityBase): void {
 export function clearActivityCache(): void {
   cache.clear();
   commitScanCache.clear();
-  operationScanCache = null;
+  operationFileCache.clear();
 }
 
 /** 从 git 的失败信息里取一行能直接给用户看的原因。 */
@@ -347,18 +359,65 @@ export function toOperationEvents(records: OperationRecord[], allowed: Set<strin
   return events;
 }
 
-/** 读取并缓存「值得进动态」的操作记录；按日志签名失效。 */
+/** 解析一段日志文本里**完整**的行；末尾不足一行的字节留给下一次追加。 */
+function parseOperationChunk(text: string): { records: OperationRecord[]; consumed: number } {
+  const lastNewline = text.lastIndexOf('\n');
+  if (lastNewline < 0) return { records: [], consumed: 0 };
+  const complete = text.slice(0, lastNewline + 1);
+  const records: OperationRecord[] = [];
+  for (const line of complete.split('\n')) {
+    if (!line) continue;
+    try {
+      const parsed = JSON.parse(line) as OperationRecord;
+      if (!isFeedOperationCandidate(parsed)) continue;
+      records.push({ ...parsed, batchId: parsed.batchId ?? null });
+    } catch {
+      // 单行损坏不影响其余记录。
+    }
+  }
+  return { records, consumed: Buffer.byteLength(complete, 'utf8') };
+}
+
+/** 按文件增量读取「值得进动态」的操作记录，再按保留期过滤。 */
 async function loadFeedOperations(): Promise<OperationRecord[]> {
-  const signature = await operationLogSignature().catch(() => '');
-  if (signature && operationScanCache
-    && operationScanCache.signature === signature
-    && Date.now() - operationScanCache.savedAt < operationScanCacheTtlMs) {
-    return operationScanCache.records;
+  const snapshots = await operationLogSnapshots().catch(() => []);
+  const present = new Set(snapshots.map((snapshot) => snapshot.name));
+  for (const name of [...operationFileCache.keys()]) {
+    if (!present.has(name)) operationFileCache.delete(name);
+  }
+  for (const snapshot of snapshots) {
+    const cached = operationFileCache.get(snapshot.name);
+    if (cached && cached.ino === snapshot.ino && cached.size === snapshot.size && cached.mtimeMs === snapshot.mtimeMs) continue;
+    const buffer = await readFile(snapshot.path).catch(() => null);
+    if (!buffer) continue;
+    // 文件只在末尾追加：从上次消费的位置读尾巴，不碰已经解析过的内容。
+    if (cached && cached.ino === snapshot.ino && snapshot.size > cached.size) {
+      const parsed = parseOperationChunk(buffer.subarray(cached.offset).toString('utf8'));
+      if (parsed.records.length > 0) cached.records.push(...parsed.records);
+      cached.offset += parsed.consumed;
+      cached.size = snapshot.size;
+      cached.mtimeMs = snapshot.mtimeMs;
+      cached.ino = snapshot.ino;
+      continue;
+    }
+    // 新文件、被重写或变短：整段重读。
+    const parsed = parseOperationChunk(buffer.toString('utf8'));
+    operationFileCache.set(snapshot.name, {
+      size: snapshot.size,
+      mtimeMs: snapshot.mtimeMs,
+      ino: snapshot.ino,
+      offset: parsed.consumed,
+      records: parsed.records,
+    });
   }
   const retentionStart = Date.now() - operationLogRetentionDaysValue() * 86_400_000;
-  const records = await readOperationHistorySince(retentionStart, { accept: isFeedOperationCandidate })
-    .catch(() => [] as OperationRecord[]);
-  if (signature) operationScanCache = { signature, records, savedAt: Date.now() };
+  const records: OperationRecord[] = [];
+  for (const entry of operationFileCache.values()) {
+    for (const record of entry.records) {
+      const at = Date.parse(record.finishedAt ?? record.startedAt ?? '');
+      if (Number.isFinite(at) && at >= retentionStart) records.push(record);
+    }
+  }
   return records;
 }
 
