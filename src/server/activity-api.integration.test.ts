@@ -255,6 +255,13 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     const fetched = (await get('?q=' + encodeURIComponent('remote only commit') + '&refresh=1')).json<ActivityFeedData>();
     expect(fetched.summary.commits).toBe(1);
 
+    // 引用被 gc 打包进 packed-refs 后仍然要能失效：只盯 refs/ 下的散文件会永远看不到新提交。
+    await execute('git', ['-C', beta, 'gc', '-q', '--prune=now']);
+    await get('?refresh=1');
+    await commitAt(beta, 'beta after gc', hoursAgo(1));
+    const afterGc = (await get('?q=' + encodeURIComponent('beta after gc') + '&refresh=1')).json<ActivityFeedData>();
+    expect(afterGc.summary.commits).toBe(1);
+
     // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
     expect((await get('?refresh=1')).statusCode).toBe(200);
   } finally {
