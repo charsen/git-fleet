@@ -23,7 +23,7 @@ it('更新下载接口：状态只读、写需要 token、地址与打开前置�
   try {
     const status = await app.inject({ method: 'GET', url: '/api/update/download/status', headers: host });
     expect(status.statusCode).toBe(200);
-    expect(status.json()).toMatchObject({ status: 'idle', verified: false });
+    expect(status.json()).toMatchObject({ status: 'idle', verified: false, url: null });
 
     const anonymous = await app.inject({
       method: 'POST', url: '/api/update/download', headers: host, payload: { url: 'https://c.mooeen.com/x.dmg' },
