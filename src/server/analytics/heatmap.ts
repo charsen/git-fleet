@@ -500,6 +500,7 @@ function scheduleBackgroundVolume(
   signature: string | null,
   log: ParsedLog,
 ): void {
+  if (!signature) return;
   const key = `${cwd}\u0000${window.start}`;
   if (backgroundVolumeScans.has(key)) return;
   const task = backgroundVolumeLimiter.run(async () => {
@@ -575,7 +576,9 @@ async function readRepositoryDaily(
   // 需要重新 diff 时，只有首屏请求（deferVolume）才把它推到后台。
   const coarseFrom = shiftIsoDays(window.start, -scanMarginDays);
   const volumeReady = Boolean(previous && previous.volumeScannedFrom <= coarseFrom);
-  const defer = deferVolume && !volumeReady;
+  // 没有引用签名就不能写缓存：若仍丢到后台，既白算一次，又会因为永远不会命中
+  // 缓存而让 `volumePending` 一直为 true。这种情况改为前台算完再返回。
+  const defer = deferVolume && !volumeReady && Boolean(signature);
 
   let failure: string | null = null;
   const [log, volume] = await Promise.all([

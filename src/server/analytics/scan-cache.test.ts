@@ -111,6 +111,20 @@ describe('scan cache 落盘', () => {
     expect(loaded?.volumeCommits.get('a'.repeat(40))?.totals.additions).toBe(120);
   });
 
+  it('代码量总计不是数字时整条缓存丢弃', async () => {
+    const cwd = path.join(home, 'repository');
+    scheduleScanRecordSave(cwd, sampleScan('sig-1'));
+    await flushScanRecords();
+
+    const raw = JSON.parse(await readFile(recordPathFor(cwd), 'utf8')) as {
+      volumeCommits: Array<[string, { totals: Record<string, unknown> }]>;
+    };
+    raw.volumeCommits[0]![1].totals.additions = '120';
+    await writeFile(recordPathFor(cwd), JSON.stringify(raw));
+
+    expect(await loadScanRecord(cwd, 'sig-1')).toBeNull();
+  });
+
   it('签名变了就当没有缓存', async () => {
     const cwd = path.join(home, 'repository');
     scheduleScanRecordSave(cwd, sampleScan('sig-1'));

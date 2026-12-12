@@ -142,6 +142,14 @@ const isAuthorSample = (value: unknown): value is AuthorSample => {
   );
 };
 
+/** 代码量总计必须全是有限数字；字符串/缺字段会让界面显示成 0 行。 */
+function isCodeVolumeTotals(value: unknown): value is CommitCodeVolume['totals'] {
+  if (!value || typeof value !== 'object') return false;
+  const totals = value as Record<string, unknown>;
+  return ['additions', 'deletions', 'files', 'excludedFiles', 'binaryFiles']
+    .every((key) => typeof totals[key] === 'number' && Number.isFinite(totals[key]));
+}
+
 /**
  * 反序列化。任何一处形状不对就整条丢弃——半份缓存比没有缓存更危险，
  * 它会让某几天的提交数悄悄少掉，而界面上看不出来。
@@ -151,6 +159,8 @@ function fromRecord(record: ScanRecord): CachedScan | null {
   if (!isNumberArray(record.log.minutes)) return null;
   if (!Array.isArray(record.volumeCommits)) return null;
   if (typeof record.volumeScannedFrom !== 'string' || record.volumeScannedFrom === '') return null;
+  if (typeof record.signature !== 'string') return null;
+  if (record.log.lastDate !== null && record.log.lastDate !== undefined && typeof record.log.lastDate !== 'string') return null;
 
   const days = new Map<string, DayBucket>();
   for (const item of record.log.days) {
@@ -179,7 +189,8 @@ function fromRecord(record: ScanRecord): CachedScan | null {
     if (!Array.isArray(item) || item.length !== 2) return null;
     const [sha, volume] = item;
     if (typeof sha !== 'string' || !volume || typeof volume !== 'object') return null;
-    if (typeof volume.authorDate !== 'string' || !volume.totals) return null;
+    if (typeof volume.authorDate !== 'string') return null;
+    if (!isCodeVolumeTotals(volume.totals)) return null;
     volumeCommits.set(sha, volume);
   }
 
