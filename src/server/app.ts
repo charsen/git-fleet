@@ -210,9 +210,9 @@ import {
 } from './sessions/sync-run.js';
 
 
-async function dashboardPayload() {
+async function dashboardPayload(fresh: boolean) {
   const [profile, config, ai] = await Promise.all([loadProfile(), loadRepositories(), aiProviderStatus()]);
-  const dashboardScan = await scanDashboardRepositories(config);
+  const dashboardScan = await scanDashboardRepositories(config, undefined, { fresh });
   const repositories = [...dashboardScan.repositories];
   repositories.sort((a, b) => {
     const pinning = compareRepositoryPinning(a, b);
@@ -519,9 +519,10 @@ export async function buildApp() {
     const body = z.object({ content: z.string().trim().min(1).max(5000) }).parse(request.body);
     return { feedback: await replyFeedback((request.params as { id: string }).id, body.content) };
   });
-  app.get('/api/dashboard', dashboardPayload);
-  app.get('/api/repositories', dashboardPayload);
-  app.post('/api/repositories/refresh', dashboardPayload);
+  app.get('/api/dashboard', () => dashboardPayload(false));
+  app.get('/api/repositories', () => dashboardPayload(false));
+  // 显式刷新必须绕过 1.5 秒结果复用，否则「刷新」可能根本没碰磁盘。
+  app.post('/api/repositories/refresh', () => dashboardPayload(true));
   // 只读、无副作用，失败也按「该仓库无提交」降级，所以不需要写操作护栏。
   // 刻意不接 dashboard 扫描：热力图只要 git log，跑 git status / ahead-behind 是纯浪费。
   // `weeks` 非法时回落到默认（近一年），不报 400：这是纯读接口，参数写错时

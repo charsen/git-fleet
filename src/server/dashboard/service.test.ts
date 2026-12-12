@@ -104,6 +104,21 @@ describe('dashboard scan coordination', () => {
     expect(staleResult).not.toBe(freshResult);
   });
 
+  it('fresh 扫描绕过结果复用窗口', async () => {
+    let calls = 0;
+    const scanner = async (): Promise<RepositoryStatus[]> => {
+      calls += 1;
+      return [];
+    };
+
+    await scanDashboardRepositories(config('fresh'), scanner);
+    await scanDashboardRepositories(config('fresh'), scanner);
+    expect(calls).toBe(1);
+
+    await scanDashboardRepositories(config('fresh'), scanner, { fresh: true });
+    expect(calls).toBe(2);
+  });
+
   it('drops a cached scan once a Git operation invalidates dashboard state', async () => {
     let calls = 0;
     const scanner = async (): Promise<RepositoryStatus[]> => {

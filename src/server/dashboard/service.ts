@@ -31,13 +31,22 @@ function scanKey(config: RepositoriesConfig): string {
   return createHash('sha256').update(JSON.stringify(config)).digest('hex');
 }
 
+export interface DashboardScanOptions {
+  /**
+   * 跳过结果复用窗口。用户点「刷新」时必须是当下重新扫，不能拿 1.5 秒前的缓存；
+   * 仍在跑的扫描可以共享（它本来就是最新的）。
+   */
+  fresh?: boolean;
+}
+
 export async function scanDashboardRepositories(
   config: RepositoriesConfig,
   scanner: RepositoryScanner = scanRepositories,
+  options: DashboardScanOptions = {},
 ): Promise<DashboardScanResult> {
   const generation = scanGeneration;
   const key = `${generation}:${scanKey(config)}`;
-  if (cachedScan && cachedScan.key === key && Date.now() - cachedScan.at < resultReuseMs) {
+  if (!options.fresh && cachedScan && cachedScan.key === key && Date.now() - cachedScan.at < resultReuseMs) {
     return cachedScan.result;
   }
   const active = activeScans.get(key);
