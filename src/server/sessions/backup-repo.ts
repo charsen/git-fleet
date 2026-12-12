@@ -237,9 +237,17 @@ export async function isFleetBackupRepository(repositoryPath: string): Promise<b
       return false;
     }
   }
-  // 工作树可能刚被清空过，历史里有标记也算数。
-  const tracked = await runGitText(repositoryPath, ['log', '-1', '--format=%H', '--', markerFileName]).catch(() => '');
-  return Boolean(tracked);
+  // 工作树可能刚被清空过，历史里有标记也算数；但必须核对历史标记的内容，
+  // 不能只看「曾经存在过 fleet.json」——用户自己的仓里同名文件不该被认成备份仓，
+  // 否则一次 assertBackupOwnership 通过就会让 reset --hard + clean -fd 落上去。
+  const commit = await runGitText(repositoryPath, ['log', '-1', '--format=%H', '--', markerFileName]).catch(() => '');
+  if (!commit) return false;
+  const historical = await runGitText(repositoryPath, ['show', `${commit}:${markerFileName}`]).catch(() => '');
+  try {
+    return (JSON.parse(historical) as { kind?: string }).kind === markerKind;
+  } catch {
+    return false;
+  }
 }
 
 /**

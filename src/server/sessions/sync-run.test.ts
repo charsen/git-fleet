@@ -307,6 +307,28 @@ describe('runSessionSync', () => {
     expect(content).not.toContain('B 机续写');
   });
 
+  it('恢复备份时按字节复制，非法 UTF-8 不会被替换成 U+FFFD', async () => {
+    const a = await makeMachine('a');
+    const b = await makeMachine('b');
+    await writeLocalSession(a, 'session-1', [line('第一条')]);
+    await runSessionSync(a.options());
+
+    // 直接改写备份原文，注入非法字节（历史会话里并不罕见），再提交推送。
+    const backupFile = transcriptPath(a.backupPath, 'claude', 'session-1');
+    const original = await readFile(backupFile);
+    await writeFile(backupFile, Buffer.concat([Buffer.from([0xff, 0xfe]), original]));
+    await runGitText(a.backupPath, ['add', '-A']);
+    await runGitText(a.backupPath, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'inject invalid utf8']);
+    const head = await runGitText(a.backupPath, ['rev-parse', 'HEAD']);
+    const branch = await runGitText(a.backupPath, ['symbolic-ref', '--short', 'HEAD']);
+    await runGitText(a.backupPath, ['push', 'origin', `${head}:refs/heads/${branch}`]);
+
+    const result = await runSessionSync(b.options());
+    expect(result.restored).toBe(1);
+    const localBytes = await readFile(claudeSessionPath(b, 'session-1'));
+    expect(localBytes.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xfe]));
+  });
+
   it('只在本机备份（没有远端）也能用', async () => {
     const a = await makeMachine('a', { remote: false });
     await writeLocalSession(a, 'session-1', [line('第一条')]);
@@ -439,6 +461,23 @@ describe('resolveSessionSync', () => {
     await resolveSessionSync({ provider: 'claude', providerSessionId: 'session-1', decision: 'keep-backup' }, b.options());
 
     expect(await readFile(claudeSessionPath(b, 'session-1'), 'utf8')).toContain('A 机写的');
+  });
+
+  it('用备份但本机目录无法写入时，不会先把本机文件移走', async () => {
+    const { b } = await divergedPair();
+    const localPath = claudeSessionPath(b, 'session-1');
+    const directory = path.dirname(localPath);
+    await chmod(directory, 0o500);
+    try {
+      await expect(resolveSessionSync(
+        { provider: 'claude', providerSessionId: 'session-1', decision: 'keep-backup' },
+        b.options(),
+      )).rejects.toThrow();
+    } finally {
+      await chmod(directory, 0o700);
+    }
+    // 写临时文件就失败了，本机原文件必须原地不动（内容仍是 B 机那份）。
+    expect(await readFile(localPath, 'utf8')).toContain('B 机写的');
   });
 
   it('两份都留：本机多出一份另存的会话，备份里两份都在', async () => {

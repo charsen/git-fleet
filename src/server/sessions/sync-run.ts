@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { RepositoriesConfig } from '../../shared/contracts.js';
@@ -46,6 +46,7 @@ import {
 import {
   isSafeSessionId,
   listBackupSessions,
+  transcriptPath,
   readBackupMeta,
   readBackupTranscript,
   writeBackupSession,
@@ -132,6 +133,38 @@ async function writeFileAtomic(filePath: string, content: string): Promise<void>
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
   await writeFile(temporaryPath, content, { mode: 0o600 });
   await rename(temporaryPath, filePath);
+}
+
+/**
+ * 按字节恢复：会话 JSONL 理论上都是 UTF-8，但历史文件里可能有非法字节。
+ * 走字符串写回会把它们替换成 U+FFFD，等于永久改写用户的原始记录；
+ * 能拿到备份文件时直接 copy + rename，保证字节完全一致。
+ */
+async function copyFileAtomic(sourcePath: string, targetPath: string): Promise<void> {
+  await mkdir(path.dirname(targetPath), { recursive: true });
+  const temporaryPath = `${targetPath}.${randomUUID()}.tmp`;
+  await copyFile(sourcePath, temporaryPath);
+  await rename(temporaryPath, targetPath);
+}
+
+/** 恢复落点：优先已配对的本机文件，否则按项目身份/来源相对路径重算。 */
+function restoreDestination(
+  context: SyncContext,
+  meta: BackupSessionMeta,
+  pairedLocalPath: string | null,
+): string | null {
+  const preferred = pairedLocalPath && isPathInside(context.providerRoots[meta.provider], pairedLocalPath)
+    ? pairedLocalPath
+    : null;
+  return preferred ?? restoreTargetPath(context, meta);
+}
+
+/** 连同备份时间一起还原（cp -p 的做法），否则「没动过就跳过」的快速通道再也命中不了。 */
+async function touchRestoredFile(target: string, meta: BackupSessionMeta): Promise<void> {
+  const backedUpAt = new Date(meta.updatedAt);
+  if (Number.isFinite(backedUpAt.getTime())) {
+    await utimes(target, backedUpAt, backedUpAt).catch(() => undefined);
+  }
 }
 
 async function buildContext(options: SessionSyncOptions): Promise<SyncContext> {
@@ -263,22 +296,16 @@ async function restoreToLocal(
   meta: BackupSessionMeta,
   content: string,
   pairedLocalPath: string | null = null,
+  sourcePath: string | null = null,
 ): Promise<boolean> {
-  const preferred = pairedLocalPath && isPathInside(context.providerRoots[meta.provider], pairedLocalPath)
-    ? pairedLocalPath
-    : null;
-  const target = preferred ?? restoreTargetPath(context, meta);
+  const target = restoreDestination(context, meta, pairedLocalPath);
   if (!target) {
     context.notes.push(`${meta.title ?? meta.providerSessionId}：备份里没有足够信息确定本机位置，已跳过`);
     return false;
   }
-  await writeFileAtomic(target, content);
-  // 连同备份时间一起还原（`cp -p` 的做法）：否则这台电脑上的文件永远比备份"新"，
-  // 「没动过就跳过」的快速通道就再也命中不了，每次同步都要重读几百 MB。
-  const backedUpAt = new Date(meta.updatedAt);
-  if (Number.isFinite(backedUpAt.getTime())) {
-    await utimes(target, backedUpAt, backedUpAt).catch(() => undefined);
-  }
+  if (sourcePath) await copyFileAtomic(sourcePath, target);
+  else await writeFileAtomic(target, content);
+  await touchRestoredFile(target, meta);
   return true;
 }
 
@@ -534,7 +561,13 @@ async function syncWithinLock(options: SessionSyncOptions): Promise<SessionSyncR
               break;
             }
           }
-          if (await restoreToLocal(context, pair.meta, content, pair.local?.sourcePath ?? null)) restored += 1;
+          if (await restoreToLocal(
+            context,
+            pair.meta,
+            content,
+            pair.local?.sourcePath ?? null,
+            transcriptPath(context.binding.backupPath, pair.provider, pair.providerSessionId),
+          )) restored += 1;
           break;
         }
         case 'ask':
@@ -673,17 +706,44 @@ async function resolveWithinLock(
     }
     case 'keep-backup': {
       const backup = await requireBackup();
+      const destination = restoreDestination(context, backup.meta, pair.local?.sourcePath ?? null);
+      if (!destination) {
+        context.notes.push(`${backup.meta.title ?? backup.meta.providerSessionId}：备份里没有足够信息确定本机位置，已跳过`);
+        break;
+      }
       // 这一步是「用另一台电脑的那份」——本机这份会被整份替换。决策是照着上次同步的
       // 快照做的，中间用户可能还在用这条会话（继续聊了几轮），所以不能直接覆盖：
       // 内容不一样就先把本机那份移进废纸篓，用户至少还能捞回来。
-      if (pair.local) {
-        const localNow = await readContent(pair.local.sourcePath);
-        if (localNow !== null && localNow !== backup.content) {
-          await movePathToTrash(pair.local.sourcePath);
-          context.notes.push('本机原来那份已移到系统废纸篓，需要的话可以从那里找回');
+      //
+      // 顺序是「先写临时文件 → 再移废纸篓 → 最后 rename」：写入失败时本机原文件
+      // 还没动；只有 rename 这一步（同目录原子替换）失败时才可能只剩废纸篓副本。
+      await mkdir(path.dirname(destination), { recursive: true });
+      const temporary = `${destination}.${randomUUID()}.tmp`;
+      // 按字节复制备份原文，避免 UTF-8 解码把非法字节改写成 U+FFFD。
+      await copyFile(transcriptPath(context.binding.backupPath, pair.provider, pair.providerSessionId), temporary);
+      let trashed = false;
+      try {
+        if (pair.local) {
+          const localNow = await readContent(pair.local.sourcePath);
+          if (localNow !== null && localNow !== backup.content) {
+            await movePathToTrash(pair.local.sourcePath);
+            trashed = true;
+            context.notes.push('本机原来那份已移到系统废纸篓，需要的话可以从那里找回');
+          }
         }
+        await rename(temporary, destination);
+      } catch (error) {
+        if (!trashed) await rm(temporary, { force: true });
+        const detail = error instanceof Error ? error.message : '请手动处理';
+        throw new Error(
+          trashed
+            ? `写入恢复内容失败：${detail}；本机原文件在系统废纸篓，新内容已写到 ${temporary}`
+            : `写入恢复内容失败：${detail}`,
+          { cause: error },
+        );
       }
-      if (await restoreToLocal(context, backup.meta, backup.content)) restored += 1;
+      await touchRestoredFile(destination, backup.meta);
+      restored += 1;
       break;
     }
     case 'keep-both': {
@@ -696,7 +756,13 @@ async function resolveWithinLock(
         sourceRelativePath: null,
         title: backup.meta.title ? `${backup.meta.title}（来自 ${backup.meta.device}）` : null,
       };
-      if (await restoreToLocal(context, copyMeta, backup.content)) restored += 1;
+      if (await restoreToLocal(
+        context,
+        copyMeta,
+        backup.content,
+        null,
+        transcriptPath(context.binding.backupPath, pair.provider, pair.providerSessionId),
+      )) restored += 1;
       context.notes.push(
         '另存的那份用了新的文件名，可以在列表里查看和搜索；provider 能否直接 resume 取决于它自己的实现',
       );

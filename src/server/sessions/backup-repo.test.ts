@@ -12,6 +12,7 @@ import {
   deviceName,
   fetchBackupRemote,
   initializeBackup,
+  isFleetBackupRepository,
   isLegacyFleetVault,
   listBackupCandidates,
   localHead,
@@ -40,6 +41,37 @@ async function repositoryWithOrigin(directory: string, remoteUrl: string): Promi
 async function exists(candidate: string): Promise<boolean> {
   return access(candidate).then(() => true).catch(() => false);
 }
+
+describe('isFleetBackupRepository', () => {
+  async function repoWithHistoricalMarker(marker: unknown): Promise<string> {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'fleet-ownership-'));
+    await runGitText(directory, ['init', '--initial-branch=main']);
+    await writeFile(path.join(directory, 'fleet.json'), `${JSON.stringify(marker)}\n`);
+    await runGitText(directory, ['add', '.']);
+    await runGitText(directory, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'marker']);
+    // 模拟 clean -fd 把标记清掉：只剩历史。
+    await rm(path.join(directory, 'fleet.json'));
+    return directory;
+  }
+
+  it('历史里的 fleet.json 内容不是 Fleet 标记时不算所有权', async () => {
+    const directory = await repoWithHistoricalMarker({ kind: 'someone-elses-file' });
+    try {
+      expect(await isFleetBackupRepository(directory)).toBe(false);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('工作树里的标记被清掉但历史内容正确时仍认', async () => {
+    const directory = await repoWithHistoricalMarker({ schemaVersion: 1, kind: 'moo-fleet-session-backup' });
+    try {
+      expect(await isFleetBackupRepository(directory)).toBe(true);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 /** v0.3 备份仓的真实结构：vault.yaml + .fleet/ + events/ + objects/，历史是一串 checkpoint 提交。 */
 async function legacyVault(directory: string, remoteUrl?: string): Promise<string> {
