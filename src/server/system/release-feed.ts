@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { ReleaseCheckResult } from '../../shared/contracts.js';
 import { releasesUrl } from '../../shared/app-links.js';
 import { buildNumber } from '../../shared/version.js';
+import { readBodyCapped, ResponseBodyTooLargeError } from './http-body.js';
 
 /**
  * 查询云端最新发布版本。
@@ -178,9 +179,15 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
 
   let payload: ApiPayload;
   try {
-    payload = (await response.json()) as ApiPayload;
-  } catch {
-    return failure(checkedAt, '更新服务返回了无法识别的内容');
+    // 检查结果只有几个字段；异常端点不能把整段流读进内存。
+    payload = JSON.parse(await readBodyCapped(response, 256 * 1024)) as ApiPayload;
+  } catch (error) {
+    return failure(
+      checkedAt,
+      error instanceof ResponseBodyTooLargeError
+        ? '更新服务返回的内容过大'
+        : '更新服务返回了无法识别的内容',
+    );
   }
 
   if (!payload || payload.ok !== true) {

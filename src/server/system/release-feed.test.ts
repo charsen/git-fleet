@@ -135,6 +135,13 @@ describe('checkLatestRelease', () => {
     expect((await checkLatestRelease('0.2.0')).reason).toContain('超时');
   });
 
+  it('更新服务返回超大内容时按失败处理', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x'.repeat(300 * 1024), { status: 200 })));
+    const result = await checkLatestRelease('0.2.0');
+    expect(result.latest).toBeNull();
+    expect(result.reason).toContain('过大');
+  });
+
   it('商店分发保留 open_store，不把商店页当安装包地址', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({
       ...availablePayload(),
