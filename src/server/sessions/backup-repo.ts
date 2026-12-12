@@ -497,6 +497,12 @@ export async function remoteHead(backupPath: string, remoteName: string): Promis
   );
 }
 
+/** 超时 / spawn 失败时 runner 是 reject 而不是返回非零 exitCode；远端故障不能把整个同步带崩。 */
+function gitFailureReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.trim().split('\n')[0]?.slice(0, 200) || '未知错误';
+}
+
 /**
  * 取回另一台电脑的备份。连不上私有 Git（离线、断网、临时故障）不算失败——
  * 本机备份才是这次同步的主要目的，远端拿不到就先只在本机做。
@@ -504,11 +510,18 @@ export async function remoteHead(backupPath: string, remoteName: string): Promis
  */
 export async function fetchBackupRemote(backupPath: string, remoteName: string): Promise<string | null> {
   const branch = await currentBackupBranch(backupPath);
-  const result = await runGit(
-    backupPath,
-    ['fetch', '--prune', remoteName, `+refs/heads/${branch}:refs/remotes/${remoteName}/${branch}`],
-    300_000,
-  );
+  let result: Awaited<ReturnType<typeof runGit>>;
+  try {
+    result = await runGit(
+      backupPath,
+      ['fetch', '--prune', remoteName, `+refs/heads/${branch}:refs/remotes/${remoteName}/${branch}`],
+      300_000,
+    );
+  } catch (error) {
+    // 黑洞网络会让 fetch 挂到超时才 reject；这条路径必须降级成「这次离线」，
+    // 否则 publish 永远到不了，本机备份也跟着没做。
+    return gitFailureReason(error);
+  }
   if (result.exitCode === 0) return null;
   // 远端还是空仓库：正常的首次同步情形，不用提示。
   if (/couldn't find remote ref/i.test(result.stderr)) return null;
@@ -549,11 +562,17 @@ export async function pushBackup(backupPath: string, remoteName: string): Promis
   // 远端已经有这个提交时不用再推一次（离线且无改动的场景下就不会白报错）。
   if ((await remoteHead(backupPath, remoteName)) === head) return null;
   const branch = await currentBackupBranch(backupPath);
-  const result = await runGit(
-    backupPath,
-    ['push', remoteName, `${head}:refs/heads/${branch}`],
-    300_000,
-  );
+  let result: Awaited<ReturnType<typeof runGit>>;
+  try {
+    result = await runGit(
+      backupPath,
+      ['push', remoteName, `${head}:refs/heads/${branch}`],
+      300_000,
+    );
+  } catch (error) {
+    // 推送超时同样只能算「没上传」：本机备份已经提交好了。
+    return gitFailureReason(error);
+  }
   if (result.exitCode === 0) {
     await runGit(backupPath, ['update-ref', `refs/remotes/${remoteName}/${branch}`, head], 30_000);
     return null;

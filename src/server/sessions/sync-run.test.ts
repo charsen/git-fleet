@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import type { RepositoriesConfig } from '../../shared/contracts.js';
 import { runGitText } from '../git/runner.js';
 import { backupStatus, initializeBackup } from './backup-repo.js';
 import { isKeptCopy } from '../../shared/session-sync.js';
-import { listBackupSessions, readBackupMeta, readBackupTranscript, writeBackupTombstone } from './backup-store.js';
+import { listBackupSessions, readBackupMeta, readBackupTranscript, transcriptPath, writeBackupTombstone } from './backup-store.js';
 import { encodeClaudeProjectPath } from './discovery.js';
 import { resolveSessionSync, runSessionSync, trashLocalSession, trashLocalSessions } from './sync-run.js';
 
@@ -199,6 +199,69 @@ describe('runSessionSync', () => {
     expect(result.skipped).toBe(1);
     expect(result.backedUp).toBe(0);
     expect(await runGitText(a.backupPath, ['rev-parse', 'HEAD'])).toBe(before);
+  });
+
+  it('备份里的会话文件丢了会补回来，而不是被快速通道永远跳过', async () => {
+    // 没有远端时不会有 reset --hard 把删掉的文件从 HEAD 带回来，正好覆盖
+    // 「墓碑写了一半 / 坏 checkout 之后无远端备份仓永远不自愈」的场景。
+    const a = await makeMachine('a', { remote: false });
+    await writeLocalSession(a, 'session-1', [line('第一条')]);
+    await runSessionSync(a.options());
+
+    await rm(transcriptPath(a.backupPath, 'claude', 'session-1'));
+    const result = await runSessionSync(a.options());
+
+    expect(result.backedUp).toBe(1);
+    expect(await readBackupTranscript(a.backupPath, 'claude', 'session-1')).toContain('第一条');
+  });
+
+  it('本机会话读不到时两个方向都不动，不会用备份覆盖它', async () => {
+    const a = await makeMachine('a');
+    const b = await makeMachine('b');
+    await writeLocalSession(a, 'session-1', [line('第一条')]);
+    await runSessionSync(a.options());
+    await runSessionSync(b.options());
+
+    // B 机续写并上传，备份比 A 本机多一行。
+    await writeLocalSession(b, 'session-1', [line('第一条'), line('B 机续写')]);
+    await runSessionSync(b.options());
+
+    const localPath = claudeSessionPath(a, 'session-1');
+    await chmod(localPath, 0o000);
+    let result;
+    try {
+      result = await runSessionSync(a.options());
+    } finally {
+      await chmod(localPath, 0o600);
+    }
+
+    expect(result.restored).toBe(0);
+    expect(result.notes.join('\n')).toContain('读不到');
+    const content = await readFile(localPath, 'utf8');
+    expect(content).toContain('第一条');
+    expect(content).not.toContain('B 机续写');
+  });
+
+  it('本机最后一行还没写完时不会用备份整文件覆盖', async () => {
+    const a = await makeMachine('a');
+    const b = await makeMachine('b');
+    await writeLocalSession(a, 'session-1', [line('第一条')]);
+    await runSessionSync(a.options());
+    await runSessionSync(b.options());
+
+    await writeLocalSession(b, 'session-1', [line('第一条'), line('B 机续写')]);
+    await runSessionSync(b.options());
+
+    // A 本地的第二行只写了一半：provider 还拿着 fd，备份那边已经是完整的一行。
+    const aPath = claudeSessionPath(a, 'session-1');
+    await writeFile(aPath, `${line('第一条')}\n{"type":"user","partial":`);
+
+    const result = await runSessionSync(a.options());
+    expect(result.restored).toBe(0);
+    expect(result.notes.join('\n')).toContain('正在写入');
+    const content = await readFile(aPath, 'utf8');
+    expect(content).toContain('"partial"');
+    expect(content).not.toContain('B 机续写');
   });
 
   it('只在本机备份（没有远端）也能用', async () => {

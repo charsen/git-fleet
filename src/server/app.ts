@@ -199,7 +199,7 @@ import { movePathToTrash, movePathsToTrash, trashCopyOfFile } from './system/tra
 import { checkLatestRelease } from './system/release-feed.js';
 import { openDownloadedUpdate, startUpdateDownload, updateDownloadStatus } from './system/update-download.js';
 import { listFeedback, replyFeedback, submitFeedback } from './system/feedback-feed.js';
-import { backupStatus, initializeBackup, listBackupCandidates } from './sessions/backup-repo.js';
+import { backupStatus, initializeBackup, listBackupCandidates, withBackupLock } from './sessions/backup-repo.js';
 import { listLocalSessions, localSessionPreview } from './sessions/local-sessions.js';
 import {
   resolveSessionSync,
@@ -573,7 +573,8 @@ export async function buildApp() {
   app.get('/api/session-backup/candidates', async () => ({ candidates: await listBackupCandidates() }));
   app.post('/api/session-backup/initialize', async (request) => {
     const input = initializeBackupSchema.parse(request.body ?? {});
-    return initializeBackup(input);
+    // 初始化和同步/冲突处理/删除写的是同一个备份仓；不排队就会和 git index 抢锁。
+    return withBackupLock(() => initializeBackup(input));
   });
   app.get('/api/local-sessions', async () => listLocalSessions());
   app.get('/api/local-sessions/:provider/:providerSessionId', async (request) => {

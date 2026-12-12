@@ -292,7 +292,8 @@ async function pairSessions(
   ]);
   const paired = new Map<string, PairedSession>();
   for (const session of discovery.sessions) {
-    if (!session.readable) continue;
+    // 读不到的会话也要留在配对表里：把它当成「本机没有」会让备份那边被判定为
+    // backup-only，接下来的 write-local 直接用旧备份覆盖这个文件（本地新行丢失）。
     paired.set(sessionKey(session.provider, session.providerSessionId), {
       provider: session.provider,
       providerSessionId: session.providerSessionId,
@@ -447,9 +448,20 @@ async function syncWithinLock(options: SessionSyncOptions): Promise<SessionSyncR
     const largeSessions: number[] = [];
 
     for (const pair of pairs) {
+      // 本机文件读不到（权限 / 被占用 / 临时 I/O 错误）时两个方向都不动：
+      // 读不出内容就无从比较，任何自动写入都可能覆盖掉本机更新的行。
+      // 留一条说明让人知道为什么这次没同步它，而不是静默跳过。
+      if (pair.local && !pair.local.readable) {
+        skipped += 1;
+        context.notes.push(`${pair.local.title ?? pair.providerSessionId}：本机会话读不到（权限或文件被占用），这次已跳过，避免覆盖本机文件`);
+        continue;
+      }
       // 会话文件动辄几十 MB。备份之后没有再写过的文件不可能有新内容，
       // 直接按 stat 的大小和修改时间跳过，不必读进来逐行比。
-      if (pair.local && pair.meta && !pair.meta.deleted && unchangedSinceBackup(pair.local, pair.meta)) {
+      // 但备份里的 .jsonl 可能被中断的墓碑操作或一次坏 checkout 弄丢——meta 还在时
+      // 必须让配对继续走「本机更全」的分支把它补回去，不能因为 stat 相同永远跳过。
+      if (pair.local && pair.meta && pair.hasBackupTranscript
+        && !pair.meta.deleted && unchangedSinceBackup(pair.local, pair.meta)) {
         skipped += 1;
         continue;
       }
@@ -490,6 +502,16 @@ async function syncWithinLock(options: SessionSyncOptions): Promise<SessionSyncR
           const content = backupContent
             ?? (await readBackupTranscript(context.binding.backupPath, pair.provider, pair.providerSessionId));
           if (content === null) break;
+          // 本机文件最后一行还没换行 = provider 正在写。整文件替换会把它手里的
+          // 半行和后续写入一起丢掉，这次宁可跳过，等下一轮文件完整了再比。
+          if (pair.local) {
+            const raw = await readFile(pair.local.sourcePath, 'utf8').catch(() => null);
+            if (raw !== null && raw.length > 0 && !raw.endsWith('\n')) {
+              skipped += 1;
+              context.notes.push(`${pair.local.title ?? pair.providerSessionId}：本机正在写入（最后一行还没写完），这次已跳过`);
+              break;
+            }
+          }
           if (await restoreToLocal(context, pair.meta, content)) restored += 1;
           break;
         }
