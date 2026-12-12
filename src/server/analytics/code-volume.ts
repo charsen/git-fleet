@@ -119,12 +119,12 @@ export interface VolumeWindow {
 }
 
 /**
- * 解析 `git log --numstat --format=%x01%H|%aI|%ae|%an` 的输出，一个提交一条记录。
+ * 解析 `git log --numstat --format=%x01%H\0%aI\0%ae\0%an` 的输出，一个提交一条记录。
  *
  * 结构是「头行 → 空行 → 若干 numstat 行」，头行以 `\u0001` 开头，
  * 所以不用管空行和其它噪声，只认这两种行就够。
  * 文件名可能含 `\t`（git 会转义），所以按**前两个** tab 切分；
- * 作者名可能含 `|`，所以头行只按**前三个**竖线切。
+ * 头行字段用 NUL 分隔：名字/邮箱都允许 `|`，但不可能含 NUL。
  */
 export function parseNumstatCommits(output: string): CommitCodeVolume[] {
   const commits: CommitCodeVolume[] = [];
@@ -133,13 +133,11 @@ export function parseNumstatCommits(output: string): CommitCodeVolume[] {
   for (const line of output.split('\n')) {
     if (line.startsWith(commitMarker)) {
       const header = line.slice(1);
-      const firstPipe = header.indexOf('|');
-      const secondPipe = firstPipe === -1 ? -1 : header.indexOf('|', firstPipe + 1);
-      const thirdPipe = secondPipe === -1 ? -1 : header.indexOf('|', secondPipe + 1);
-      const sha = (firstPipe === -1 ? '' : header.slice(0, firstPipe)).trim();
-      const authorDate = (secondPipe === -1 ? '' : header.slice(firstPipe + 1, secondPipe)).trim().slice(0, 10);
-      const email = (thirdPipe === -1 ? '' : header.slice(secondPipe + 1, thirdPipe)).trim();
-      const name = (thirdPipe === -1 ? email : header.slice(thirdPipe + 1)).trim() || email;
+      const [rawSha = '', rawDate = '', rawEmail = '', ...nameParts] = header.split('\u0000');
+      const sha = rawSha.trim();
+      const authorDate = rawDate.trim().slice(0, 10);
+      const email = rawEmail.trim();
+      const name = nameParts.join('\u0000').trim() || email;
       current = { sha, authorDate, name, email, totals: emptyTotals() };
       commits.push(current);
       continue;

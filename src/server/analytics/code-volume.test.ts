@@ -11,7 +11,7 @@ import {
 import { authorSampleKey } from './author-identity.js';
 
 /**
- * 拼一段 git log --numstat 的输出：头行以 \u0001 开头（`sha|%aI|email|name`），
+ * 拼一段 git log --numstat 的输出：头行以 \u0001 开头（`sha\0%aI\0email\0name`），
  * 之后是 numstat 行。sha 默认按序号生成、日期默认 `2026-03-02`，需要断言的用例自己传。
  */
 function logOf(
@@ -19,7 +19,7 @@ function logOf(
 ): string {
   return commits
     .map((commit, index) => {
-      const header = `\u0001${commit.sha ?? `sha${index}`}|${commit.date ?? '2026-03-02T10:00:00+08:00'}|${commit.email}|${commit.name}`;
+      const header = `\u0001${commit.sha ?? `sha${index}`}\u0000${commit.date ?? '2026-03-02T10:00:00+08:00'}\u0000${commit.email}\u0000${commit.name}`;
       const rows = commit.files.map(([additions, deletions, filePath]) => `${additions}\t${deletions}\t${filePath}`);
       return [header, '', ...rows].join('\n');
     })
@@ -176,15 +176,15 @@ describe('parseNumstatCommits', () => {
   });
 
   it('头行里带作者日期，且日期截到天', () => {
-    const [commit] = parseNumstatCommits('\u0001eee555|2026-03-02T23:40:00+08:00|a@x.com|Alice\n\n1\t0\ta.ts\n');
+    const [commit] = parseNumstatCommits('\u0001eee555\u00002026-03-02T23:40:00+08:00\u0000a@x.com\u0000Alice\n\n1\t0\ta.ts\n');
 
     expect(commit.authorDate).toBe('2026-03-02');
   });
 
-  it('作者名里带竖线也能解析（只按前三个竖线切）', () => {
-    const [commit] = parseNumstatCommits('\u0001ddd444|2026-03-02T10:00:00+08:00|a@x.com|Wei|Zhang\n\n1\t0\ta.ts\n');
+  it('作者名和邮箱里带竖线也能解析（字段用 NUL 分隔）', () => {
+    const [commit] = parseNumstatCommits('\u0001ddd444\u00002026-03-02T10:00:00+08:00\u0000a|b@x.com\u0000Wei|Zhang\n\n1\t0\ta.ts\n');
 
-    expect(commit).toMatchObject({ sha: 'ddd444', email: 'a@x.com', name: 'Wei|Zhang' });
+    expect(commit).toMatchObject({ sha: 'ddd444', email: 'a|b@x.com', name: 'Wei|Zhang' });
     expect(commit.totals.additions).toBe(1);
   });
 });

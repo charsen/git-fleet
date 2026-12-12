@@ -48,7 +48,8 @@ const logArguments = [
   'HEAD',
   '--no-merges',
   // 邮箱和名字一起取：只靠名字归并作者，`lee` 和 `李志伟` 这种改名会变成两个人
-  '--format=%aI|%an|%ae',
+  // 字段分隔用 NUL：名字和邮箱都可能含 `|`（RFC 5322 允许），但不可能含 NUL。
+  '--format=%aI%x00%an%x00%ae',
   '--encoding=UTF-8',
 ];
 
@@ -84,7 +85,7 @@ function weekdayIndex(date: string): number {
   return (new Date(year, month - 1, day).getDay() + 6) % 7;
 }
 
-/** 解析 `%aI|%an|%ae` 行，按天存放提交数、小时分布与作者。 */
+/** 解析 `%aI\0%an\0%ae` 行，按天存放提交数、小时分布与作者。 */
 function parseLog(output: string): ParsedLog {
   const days = new Map<string, DayBucket>();
   const allAuthors = new Map<string, AuthorSample>();
@@ -92,17 +93,13 @@ function parseLog(output: string): ParsedLog {
   let lastDate: string | null = null;
 
   for (const line of output.split('\n')) {
-    const pipeIndex = line.indexOf('|');
-    if (pipeIndex === -1) continue;
-
     // `%aI` 是作者时区的 ISO 时间戳（2026-10-22T20:37:08+08:00），
     // 前 10 位是作者当时的本地日期，11–13 位是本地小时。
-    const timestamp = line.slice(0, pipeIndex);
-    const rest = line.slice(pipeIndex + 1);
-    // 格式是「名字|邮箱」；邮箱里不会有 `|`，所以从最后一个 `|` 切
-    const lastPipe = rest.lastIndexOf('|');
-    const author = (lastPipe === -1 ? rest : rest.slice(0, lastPipe)).trim();
-    const email = lastPipe === -1 ? '' : rest.slice(lastPipe + 1).trim();
+    const [rawTimestamp = '', rawAuthor = '', rawEmail = ''] = line.split('\u0000');
+    const timestamp = rawTimestamp.trim();
+    const author = rawAuthor.trim();
+    const email = rawEmail.trim();
+    if (!timestamp) continue;
     const date = timestamp.slice(0, 10);
     if (!author || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
 
@@ -379,7 +376,7 @@ async function numstatForCommits(cwd: string, shas: string[]): Promise<CommitCod
       '--numstat',
       // `%aI` 是作者日期：窗口判据用它，不能用 `--since` 的 committer date，
       // 否则 rebase / cherry-pick 过的提交会和热力图算在不同的日子里
-      '--format=%x01%H|%aI|%ae|%an',
+      '--format=%x01%H%x00%aI%x00%ae%x00%an',
       '--encoding=UTF-8',
     ],
     codeVolumeTimeoutMs,
@@ -410,7 +407,7 @@ async function fullCodeVolumeScan(cwd: string, scanFrom: string, window: VolumeW
       // 一次重命名会被记成「删掉 300 行又新增 300 行」的假改动
       '-M',
       '--numstat',
-      '--format=%x01%H|%aI|%ae|%an',
+      '--format=%x01%H%x00%aI%x00%ae%x00%an',
       '--encoding=UTF-8',
     ],
     codeVolumeTimeoutMs,
