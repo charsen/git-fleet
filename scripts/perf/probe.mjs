@@ -504,7 +504,13 @@ for (const item of hot) console.log(`  ${String(item.ms).padStart(7)}ms ${String
 // ── 6. 后端直测（不经浏览器）─────────────────────────────────────────────────
 const session = await (await fetch(`${base}/api/session`)).json();
 const apiTimings = [];
-for (const route of ['/api/dashboard', '/api/dashboard', '/api/operations', '/api/profile']) {
+// 动态页的代价几乎全在「每个仓库跑一次 git log」上，所以把冷/热各测一遍：
+// 第一次走扫描并落缓存，第二次必须命中缓存，两者的差值就是缓存的价值。
+for (const route of [
+  '/api/dashboard', '/api/dashboard', '/api/operations', '/api/profile',
+  '/api/activity?range=15&refresh=1', '/api/activity?range=15&refresh=1',
+  '/api/activity?range=365&refresh=1',
+]) {
   const started = Date.now();
   const response = await fetch(`${base}${route}`, { headers: { 'x-git-fleet-token': session.token } });
   const body = await response.text();

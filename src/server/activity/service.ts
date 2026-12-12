@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import {
   type ActivityWindow,
 } from '../../shared/activity-range.js';
 import { mapWithConcurrency } from '../concurrency.js';
-import { appRoot, loadRepositories, resolveRepositoryPath } from '../config/store.js';
+import { loadRepositories, resolveRepositoryPath } from '../config/store.js';
 import { runGit, runGitText } from '../git/runner.js';
 import { parseBranchDecorations, parseTagDecorations } from '../git/commits.js';
 import { operationLogRetentionDaysValue, operationLogSnapshots } from '../operations/service.js';
@@ -47,8 +48,18 @@ const cacheMaxEntries = 8;
  * fetch、建删分支都会改变签名，没变就直接复用。窗口裁剪在缓存之后做，
  * 所以同一份缓存能服务 7 天到 365 天的所有范围。
  */
-const commitScanCacheTtlMs = 10 * 60_000;
 const commitScanCacheMaxEntries = 80;
+/**
+ * 单仓提交扫描的**磁盘**缓存，一仓一个文件。
+ *
+ * 不写成一个大 JSON：几十个真实仓库加起来能有十几 MB，任何一仓 fetch 出新提交都要
+ * 重写整份，重启后还得先解析全部仓才用得上。一仓一文件时只读写变化的那一仓，
+ * 加载也按需（见 loadCommitRecord）。
+ */
+const commitCacheVersion = 1;
+const commitCacheMaxBytes = 32 * 1024 * 1024;
+const commitCacheWriteDelayMs = 1_000;
+const commitCacheTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 type ParsedCommit = ReturnType<typeof parseActivityCommits>[number];
 
@@ -85,8 +96,23 @@ const operationFileCache = new Map<string, OperationFileCacheEntry>();
 const feedOperationLimit = 5_000;
 const operationCacheVersion = 1;
 const operationCacheMaxBytes = 8_000_000;
-const operationCachePath = path.join(appRoot, '.data', 'activity-operations-cache.json');
+
 let operationCacheLoaded = false;
+
+/**
+ * 目录现算，不在模块顶层定死
+ *
+ * `GIT_FLEET_HOME` 是进程级配置，测试要在导入之后才 stub 环境变量；顶层捕获会把缓存
+ * 写进仓库目录（与 analytics 的 scan-cache 同一个坑）。
+ */
+function activityDataDirectory(): string {
+  return path.join(path.resolve(process.env.GIT_FLEET_HOME ?? process.cwd()), '.data');
+}
+
+function operationCacheFile(): string {
+  return path.join(activityDataDirectory(), 'activity-operations-cache.json');
+}
+
 let operationCacheTimer: ReturnType<typeof setTimeout> | null = null;
 
 export interface ActivityQuery {
@@ -145,6 +171,8 @@ function rememberCache(key: string, base: ActivityBase): void {
 export function clearActivityCache(): void {
   cache.clear();
   commitScanCache.clear();
+  for (const timer of commitCacheTimers.values()) clearTimeout(timer);
+  commitCacheTimers.clear();
   operationFileCache.clear();
   operationCacheLoaded = false;
   if (operationCacheTimer !== null) {
@@ -237,13 +265,108 @@ async function repositorySignature(cwd: string): Promise<string | null> {
   }
 }
 
-function rememberCommitScan(cwd: string, entry: CommitScanCacheEntry): void {
+function isCachedCommit(value: unknown): value is ParsedCommit {
+  if (!value || typeof value !== 'object') return false;
+  const commit = value as Record<string, unknown>;
+  return typeof commit.hash === 'string'
+    && typeof commit.subject === 'string'
+    && typeof commit.at === 'string'
+    && typeof commit.authorName === 'string'
+    && typeof commit.authorEmail === 'string'
+    && Array.isArray(commit.branches)
+    && Array.isArray(commit.tags);
+}
+
+function commitCacheDirectory(): string {
+  return path.join(activityDataDirectory(), 'activity-commit-scan');
+}
+
+/** 路径本身可能带分隔符与中文，文件名叫它的 sha1 更安全 */
+function commitRecordPath(cwd: string): string {
+  return path.join(commitCacheDirectory(), createHash('sha1').update(cwd).digest('hex') + '.json');
+}
+
+/**
+ * 读一仓的磁盘缓存。签名或路径不符、形状不对、文件缺失——一律当没有缓存，
+ * 重跑一次 git log 也比拿半份错数据强。
+ */
+async function loadCommitRecord(cwd: string, signature: string): Promise<CommitScanCacheEntry | null> {
+  try {
+    const raw = await readFile(commitRecordPath(cwd), 'utf8');
+    if (raw.length > commitCacheMaxBytes) return null;
+    const record = JSON.parse(raw) as {
+      version?: number;
+      cwd?: unknown;
+      signature?: unknown;
+      hitLimit?: unknown;
+      savedAt?: unknown;
+      commits?: unknown;
+    };
+    if (record.version !== commitCacheVersion || record.cwd !== cwd || record.signature !== signature) return null;
+    if (!Array.isArray(record.commits)) return null;
+    const commits = record.commits.filter(isCachedCommit);
+    // 有任何一条认不出来就说明格式已经不对了；不能把它当成「这个仓库没有提交」
+    if (commits.length !== record.commits.length) return null;
+    return {
+      signature,
+      commits,
+      hitLimit: record.hitLimit === true,
+      savedAt: Number(record.savedAt) || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeCommitRecord(cwd: string): Promise<void> {
+  commitCacheTimers.delete(cwd);
+  const entry = commitScanCache.get(cwd);
+  if (!entry) return;
+  try {
+    const payload = JSON.stringify({
+      version: commitCacheVersion,
+      cwd,
+      signature: entry.signature,
+      hitLimit: entry.hitLimit,
+      savedAt: entry.savedAt,
+      commits: entry.commits,
+    });
+    if (payload.length > commitCacheMaxBytes) return;
+    const target = commitRecordPath(cwd);
+    const temporary = target + '.' + process.pid + '.tmp';
+    await mkdir(commitCacheDirectory(), { recursive: true, mode: 0o700 });
+    await writeFile(temporary, payload, { mode: 0o600 });
+    // 先写临时文件再改名：中途被杀不会留下半个 JSON
+    await rename(temporary, target);
+  } catch {
+    // 缓存写失败只影响下次冷启动，不影响当前请求
+  }
+}
+
+/** 同一个仓库在延迟窗口内多次扫描只写一次。 */
+function scheduleCommitRecordSave(cwd: string): void {
+  const timer = commitCacheTimers.get(cwd);
+  if (timer) clearTimeout(timer);
+  commitCacheTimers.set(
+    cwd,
+    setTimeout(() => {
+      void writeCommitRecord(cwd);
+    }, commitCacheWriteDelayMs),
+  );
+}
+
+function rememberCommitScanInMemory(cwd: string, entry: CommitScanCacheEntry): void {
   commitScanCache.set(cwd, entry);
   while (commitScanCache.size > commitScanCacheMaxEntries) {
     const oldest = commitScanCache.keys().next().value as string | undefined;
     if (!oldest) break;
     commitScanCache.delete(oldest);
   }
+}
+
+function rememberCommitScan(cwd: string, entry: CommitScanCacheEntry): void {
+  rememberCommitScanInMemory(cwd, entry);
+  scheduleCommitRecordSave(cwd);
 }
 
 /** 把缓存/扫描到的原始提交裁到窗口，并补上仓库身份。 */
@@ -282,8 +405,19 @@ async function scanRepository(
   const emails = needEmails ? await repositoryEmails(cwd, globalEmail) : [];
   const signature = await repositorySignature(cwd);
   if (signature !== null) {
-    const cached = commitScanCache.get(cwd);
-    if (cached && cached.signature === signature && Date.now() - cached.savedAt < commitScanCacheTtlMs) {
+    let cached = commitScanCache.get(cwd);
+    if (!cached) {
+      // 内存里没有，但上一次进程可能已经算好了：签名一致就直接拿来用，
+      // 把「重启后第一次看动态」从重跑 N 次 git log 变成读 N 个小文件。
+      const persisted = await loadCommitRecord(cwd, signature);
+      if (persisted) {
+        rememberCommitScanInMemory(cwd, persisted);
+        cached = persisted;
+      }
+    }
+    // 签名是 refs + HEAD 的完整 sha 列表，相等就说明提交集合没变；不再另设 TTL，
+    // 否则重启/长时间空闲后还要白白重跑一遍 git log。
+    if (cached && cached.signature === signature) {
       return finalizeRepositoryScan(repository, cached.commits, cached.hitLimit, window, emails);
     }
   }
@@ -384,7 +518,7 @@ async function hydrateOperationFileCache(): Promise<void> {
   if (operationCacheLoaded) return;
   operationCacheLoaded = true;
   try {
-    const text = await readFile(operationCachePath, 'utf8');
+    const text = await readFile(operationCacheFile(), 'utf8');
     if (text.length > operationCacheMaxBytes) return;
     const data = JSON.parse(text) as { version?: number; files?: Record<string, OperationFileCacheEntry> };
     if (data.version !== operationCacheVersion || !data.files || typeof data.files !== 'object') return;
@@ -420,10 +554,11 @@ async function saveOperationCache(): Promise<void> {
     for (const [name, entry] of operationFileCache) files[name] = entry;
     const payload = JSON.stringify({ version: operationCacheVersion, files });
     if (payload.length > operationCacheMaxBytes) return;
-    await mkdir(path.dirname(operationCachePath), { recursive: true, mode: 0o700 });
-    const tempPath = operationCachePath + '.' + process.pid + '.tmp';
+    await mkdir(activityDataDirectory(), { recursive: true, mode: 0o700 });
+    const target = operationCacheFile();
+    const tempPath = target + '.' + process.pid + '.tmp';
     await writeFile(tempPath, payload, { mode: 0o600 });
-    await rename(tempPath, operationCachePath);
+    await rename(tempPath, target);
   } catch {
     // 缓存写失败只影响下次冷启动，不影响当前请求。
   }
