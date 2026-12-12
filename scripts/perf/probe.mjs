@@ -205,6 +205,11 @@ const mouseClick = async (selector, index = 0) => {
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
 };
 
+/** 按文案找导航项的下标：导航顺序变过（动态排到第一位），不能再按下标写死。 */
+const workspaceIndex = (label) => ev(
+  `[...document.querySelectorAll('.workspace-switcher button')].findIndex((n) => n.textContent.trim().includes(${JSON.stringify(label)}))`,
+);
+
 const clickText = async (text, selector = 'button, a, label') => {
   const index = await ev(`[...document.querySelectorAll(${JSON.stringify(selector)})].findIndex((n) => n.textContent.trim().includes(${JSON.stringify(text)}))`);
   if (index < 0) throw new Error(`找不到含「${text}」的 ${selector}`);
@@ -314,7 +319,8 @@ await send('Network.clearBrowserCache');
 await ev('window.__perf && (window.__perf.longtasks = [], window.__perf.events = [])');
 const coldStart = Date.now();
 await send('Page.navigate', { url: base });
-await waitFor("document.readyState === 'complete' && document.querySelectorAll('.repo-table tbody tr').length > 0", 20000);
+// 默认首屏是动态页，不再等仓库表：等应用壳与当前工作区挂载即可。
+await waitFor("document.readyState === 'complete' && !!document.querySelector('.workspace-switcher') && !!document.querySelector('main.workspace')", 20000);
 await settle();
 const coldWall = Date.now() - coldStart;
 await sleep(800);
@@ -332,7 +338,7 @@ await send('Network.setCacheDisabled', { cacheDisabled: false });
 await ev('window.__perf.longtasks = []; window.__perf.events = []');
 const warmStart = Date.now();
 await send('Page.reload');
-await waitFor("document.readyState === 'complete' && document.querySelectorAll('.repo-table tbody tr').length > 0", 20000);
+await waitFor("document.readyState === 'complete' && !!document.querySelector('.workspace-switcher') && !!document.querySelector('main.workspace')", 20000);
 await settle();
 await sleep(500);
 const warm = await collectPageTimings();
@@ -356,19 +362,28 @@ for (const item of idleApi) console.log(`  ${String(item.dur).padStart(5)}ms  ${
 
 // ── 4. 交互 ────────────────────────────────────────────────────────────────
 console.log('\n== 交互 ==');
-const rows = await ev("document.querySelectorAll('.repo-table tbody tr').length");
-console.log(`仓库行 ${rows} 行`);
+const sessionIndex = await workspaceIndex('AI会话');
+const analyticsIndex = await workspaceIndex('数据分析');
+const repositoryIndex = await workspaceIndex('仓库');
+if (sessionIndex < 0 || analyticsIndex < 0 || repositoryIndex < 0) {
+  throw new Error('找不到工作区导航：' + JSON.stringify({ sessionIndex, analyticsIndex, repositoryIndex }));
+}
 
-await measure('切换工作区 → AI 会话', () => mouseClick('.workspace-switcher button', 1), {
+await measure('切换工作区 → AI 会话', () => mouseClick('.workspace-switcher button', sessionIndex), {
   done: "!!document.querySelector('#session-list, .session-row, .sessions-workspace')",
 });
-await measure('切换工作区 → 数据分析', () => mouseClick('.workspace-switcher button', 2), {
+await measure('切换工作区 → 数据分析', () => mouseClick('.workspace-switcher button', analyticsIndex), {
   done: "!!document.querySelector('.analytics-workspace')",
   note: '含热力图请求',
 });
-await measure('切换工作区 → 仓库', () => mouseClick('.workspace-switcher button', 0), {
+await measure('切换工作区 → 仓库', () => mouseClick('.workspace-switcher button', repositoryIndex), {
   done: "!!document.querySelector('.repo-table')",
 });
+// 默认首屏已改成动态，仓库表要切过来才挂载；等它渲染完再量抽屉，否则会点到空列表。
+await waitFor("document.querySelectorAll('.repo-table tbody tr').length > 0", 10000);
+const rows = await ev("document.querySelectorAll('.repo-table tbody tr').length");
+console.log(`仓库行 ${rows} 行`);
+if (rows === 0) throw new Error('仓库列表为空：夹具没注册上，性能数字没有意义');
 
 /**
  * 「关掉」的判据取**开始响应**那一帧，不是元素从 DOM 消失那一帧。
@@ -475,9 +490,9 @@ await measure('滚动回顶部', () => ev(`(() => { const el = document.querySel
 await send('Profiler.setSamplingInterval', { interval: 200 });
 await send('Profiler.start');
 for (let round = 0; round < 3; round += 1) {
-  await mouseClick('.workspace-switcher button', 2);
+  await mouseClick('.workspace-switcher button', analyticsIndex);
   await waitFor("!!document.querySelector('.analytics-workspace')", 5000);
-  await mouseClick('.workspace-switcher button', 0);
+  await mouseClick('.workspace-switcher button', repositoryIndex);
   await waitFor("!!document.querySelector('.repo-table')", 5000);
 }
 const { profile } = await send('Profiler.stop');

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import type {
   ActivityFeedData,
@@ -78,13 +79,33 @@ interface CacheEntry {
   base: ActivityBase;
 }
 
+/** 仓库配置文件的内存形态；缓存键与扫描共用一份读取结果。 */
+type RepositoryConfigFile = Awaited<ReturnType<typeof loadRepositories>>;
+
 const cache = new Map<string, CacheEntry>();
 
-function cacheKey(options: ActivityQuery): string {
+/**
+ * 缓存键：窗口、范围、作者之外还要带上「哪一天」和仓库配置指纹。
+ *
+ * - 不带日期：15 秒 TTL 跨过本地午夜时，range 已经翻到新一天，数据仍按旧窗口，
+ *   日期头会显示新一天、内容却停在前一天。
+ * - 不带配置：启用/停用、增删仓库、改路径或根目录后，最长 15 秒内仍看旧的一份。
+ *   指纹取配置里真正影响扫描结果的字段（含 roots 映射），改文案不算。
+ */
+function cacheKey(options: ActivityQuery, window: ActivityWindow, config: RepositoryConfigFile): string {
+  const repositories = config.repositories
+    .map((repository) => [repository.id, repository.name, repository.path, repository.enabled].join('\u0000'))
+    .join('\u0001');
+  const roots = Object.entries(config.settings.roots).sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, rootPath]) => name + '=' + rootPath)
+    .join('\u0001');
+  const fingerprint = createHash('sha1').update(repositories + '\u0002' + roots).digest('hex');
   return JSON.stringify([
     options.days,
     options.repositoryScope === null ? null : [...options.repositoryScope].sort(),
     options.author,
+    window.start,
+    fingerprint,
   ]);
 }
 
@@ -300,8 +321,11 @@ export function toOperationEvents(records: OperationRecord[], allowed: Set<strin
   return events;
 }
 
-async function buildBase(options: ActivityQuery, window: ActivityWindow): Promise<ActivityBase> {
-  const config = await loadRepositories();
+async function buildBase(
+  options: ActivityQuery,
+  window: ActivityWindow,
+  config: RepositoryConfigFile,
+): Promise<ActivityBase> {
   const scope = options.repositoryScope === null ? null : new Set(options.repositoryScope);
   const repositories = config.repositories.filter(
     (repository) => repository.enabled && (scope === null || scope.has(repository.id)),
@@ -339,7 +363,7 @@ async function buildBase(options: ActivityQuery, window: ActivityWindow): Promis
 
   const allowedIds = new Set(repositories.map((repository) => repository.id));
   // 缓存按整个保留期读取，这里再按所选窗口起点裁剪；操作极少，过滤成本可忽略。
-  const rawOperations = await readFeedOperations(isFeedOperationCandidate);
+  const { records: rawOperations, truncated: operationsTruncated } = await readFeedOperations(isFeedOperationCandidate);
   const start = Date.parse(window.startAt);
   const end = Date.parse(window.endAt);
   const windowOperations = rawOperations.filter((record) => {
@@ -367,7 +391,7 @@ async function buildBase(options: ActivityQuery, window: ActivityWindow): Promis
         truncated,
         unreadable: { count: unreadableNames.length, names: unreadableNames.slice(0, 10), reason },
       },
-      operations: { retentionDays: operationLogRetentionDaysValue() },
+      operations: { retentionDays: operationLogRetentionDaysValue(), truncated: operationsTruncated },
     },
   };
 }
@@ -375,14 +399,16 @@ async function buildBase(options: ActivityQuery, window: ActivityWindow): Promis
 /** 动态页的主入口：按范围/仓库/作者取整窗事件，再按游标切一页。 */
 export async function loadActivityFeed(options: ActivityQuery): Promise<ActivityFeedData> {
   const window = resolveActivityWindow(options.days);
-  const key = cacheKey(options);
+  // 配置要先读：缓存键包含仓库配置指纹，配置变了不能继续用旧 base。
+  const config = await loadRepositories();
+  const key = cacheKey(options, window, config);
   const cached = cache.get(key);
   const fresh = cached !== undefined && Date.now() - cached.createdAt < cacheTtlMs;
   // 「这次要重建」与「缓存是否新鲜」是两件事：手动刷新会在缓存仍新鲜时强制重建。
   // 重建结果必须无条件写回，否则紧接着的翻页/切回又会拿到刷新前的旧窗口
   // （只按 !fresh 判断时会把这个新结果丢掉）。
   const rebuild = options.refresh || !fresh;
-  const base = rebuild ? await buildBase(options, window) : cached.base;
+  const base = rebuild ? await buildBase(options, window, config) : cached.base;
   if (rebuild) rememberCache(key, base);
   // 搜索在整窗事件上做，再重新汇总：摘要与日期头必须跟筛选结果一致，
   // 否则「搜到 3 条」下面却写着 62 次提交。

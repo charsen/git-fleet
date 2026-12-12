@@ -2002,6 +2002,8 @@ export interface ActivityFeedData {
     operations: {
       /** 操作日志的保留天数；动态范围超过它时，更早的时间只有提交 */
       retentionDays: number;
+      /** 操作记录超过动态展示上限，只保留了最近的一部分 */
+      truncated: boolean;
     };
   };
 }

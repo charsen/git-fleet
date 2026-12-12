@@ -124,6 +124,9 @@ const truncatedText = computed(() => {
   const truncated = props.data?.sources.commits.truncated ?? 0;
   return truncated > 0 ? truncated + ' 个仓库的提交超过上限，只显示了最近 2000 条。' : '';
 });
+const operationsTruncatedText = computed(() =>
+  props.data?.sources.operations.truncated ? '操作记录超过 5000 条，这里只显示最近的一部分。' : '');
+
 const emptyTitle = computed(() => {
   if (props.repositoryScope !== null && props.repositoryScope.length === 0) return '尚未选择仓库';
   if (props.query.trim()) return '没有匹配的动态';
@@ -380,6 +383,7 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
       <p v-if="retentionNote" class="activity-note">{{ retentionNote }}</p>
       <p v-if="unreadableText" class="activity-note">{{ unreadableText }}</p>
       <p v-if="truncatedText" class="activity-note">{{ truncatedText }}</p>
+      <p v-if="operationsTruncatedText" class="activity-note">{{ operationsTruncatedText }}</p>
       <p v-if="error" class="activity-note activity-note--stale" role="status">{{ error }}——下面仍是上一次的内容</p>
 
       <ol class="activity-timeline" :class="{ 'activity-timeline--refreshing': refreshing }">

@@ -12,7 +12,7 @@ function feed(events: ActivityFeedEvent[], nextCursor: string | null = null): Ac
     nextCursor,
     range: { days: 15, label: '近 15 天', start: '2026-12-01', end: '2026-12-12' },
     summary: { commits: events.length, operations: 0, repositories: 1, authors: 1, days: {} },
-    sources: { commits: { scanned: 1, truncated: 0, unreadable: { count: 0, names: [], reason: null } }, operations: { retentionDays: 30 } },
+    sources: { commits: { scanned: 1, truncated: 0, unreadable: { count: 0, names: [], reason: null } }, operations: { retentionDays: 30, truncated: false } },
   };
 }
 

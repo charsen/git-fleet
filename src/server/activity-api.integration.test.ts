@@ -134,6 +134,7 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(data.summary).toMatchObject({ commits: 5, operations: 4, repositories: 2 });
     expect(data.sources.commits.unreadable.count).toBe(1);
     expect(data.sources.commits.unreadable.names).toEqual(['missing']);
+    expect(data.sources.operations.truncated).toBe(false);
     const ids = data.events.map((event) => event.id);
     expect(ids[0]).toBe('push-recent');
     expect(ids).toContain('fetch-failed');
@@ -428,6 +429,107 @@ it('HEAD 不可解析的仓库不会整仓消失，坏引用才标为读不到',
     expect(data.events.some((event) => event.kind === 'commit-group' && event.repositoryId === 'orphan')).toBe(true);
     expect(data.sources.commits.unreadable).toMatchObject({ count: 1, names: ['broken'] });
     expect(data.sources.commits.scanned).toBe(1);
+  } finally {
+    await app.close();
+  }
+});
+
+it('仓库配置变化会立刻换掉动态缓存，不等 15 秒 TTL', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'mf-activity-config-cache-'));
+  for (const [variable, directory] of [
+    ['GIT_FLEET_HOME', 'fleet'], ['GIT_FLEET_CLAUDE_HOME', 'claude'], ['GIT_FLEET_CODEX_HOME', 'codex'],
+  ]) vi.stubEnv(variable, path.join(root, directory));
+  vi.stubEnv('GIT_FLEET_PORT', '8791');
+  vi.resetModules();
+
+  const repositoryPath = path.join(root, 'alpha');
+  await mkdir(repositoryPath);
+  await execute('git', ['-C', repositoryPath, 'init', '-q', '-b', 'main']);
+  await execute('git', ['-C', repositoryPath, 'config', 'user.name', 'Me']);
+  await execute('git', ['-C', repositoryPath, 'config', 'user.email', 'me@example.test']);
+  await execute('git', ['-C', repositoryPath, 'config', 'commit.gpgsign', 'false']);
+  await commitAt(repositoryPath, 'alpha before disable', hoursAgo(1));
+  const repository: RepositoryConfig = {
+    id: 'alpha', name: 'alpha', root: 'fixture', path: repositoryPath, group: 'Demo', enabled: true, pinned: false,
+    order: 0, tags: [], aiCommitPolicy: 'disabled',
+    capabilities: { fetch: true, pull: true, push: true, stage: true, commit: true, stash: true },
+  };
+  const { updateRepositories } = await import('./config/store.js');
+  await updateRepositories(() => ({
+    version: 1,
+    settings: { roots: {}, defaultRemote: 'origin', scanDepth: 2, localScanConcurrency: 2, networkConcurrency: 2 },
+    repositories: [repository],
+  }));
+
+  const { buildApp } = await import('./app.js');
+  const app = await buildApp();
+  const get = (query = '') => app.inject({ method: 'GET', url: '/api/activity' + query, headers: { host: '127.0.0.1:8791' } });
+  try {
+    const before = (await get('?refresh=1')).json<ActivityFeedData>();
+    expect(before.summary.commits).toBe(1);
+    await updateRepositories((current) => ({
+      ...current,
+      repositories: current.repositories.map((entry) => ({ ...entry, enabled: false })),
+    }));
+    // 不刷新、直接再取：缓存键带配置指纹，必须立刻按「没有启用仓库」重建。
+    const after = (await get()).json<ActivityFeedData>();
+    expect(after.summary.commits).toBe(0);
+    expect(after.sources.commits.scanned).toBe(0);
+  } finally {
+    await app.close();
+  }
+});
+
+it('操作记录超过展示上限时标出 truncated', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'mf-activity-op-limit-'));
+  for (const [variable, directory] of [
+    ['GIT_FLEET_HOME', 'fleet'], ['GIT_FLEET_CLAUDE_HOME', 'claude'], ['GIT_FLEET_CODEX_HOME', 'codex'],
+  ]) vi.stubEnv(variable, path.join(root, directory));
+  vi.stubEnv('GIT_FLEET_PORT', '8792');
+  vi.resetModules();
+
+  const repositoryPath = path.join(root, 'alpha');
+  await mkdir(repositoryPath);
+  await execute('git', ['-C', repositoryPath, 'init', '-q', '-b', 'main']);
+  const { updateRepositories } = await import('./config/store.js');
+  await updateRepositories(() => ({
+    version: 1,
+    settings: { roots: {}, defaultRemote: 'origin', scanDepth: 2, localScanConcurrency: 2, networkConcurrency: 2 },
+    repositories: [{
+      id: 'alpha', name: 'alpha', root: 'fixture', path: repositoryPath, group: 'Demo', enabled: true, pinned: false,
+      order: 0, tags: [], aiCommitPolicy: 'disabled',
+      capabilities: { fetch: true, pull: true, push: true, stage: true, commit: true, stash: true },
+    }],
+  }));
+
+  const operationsDirectory = path.join(root, 'fleet', '.data', 'operations');
+  await mkdir(operationsDirectory, { recursive: true });
+  const now = Date.now();
+  const records = Array.from({ length: 5_001 }, (_, index) => operation({
+    id: 'op-' + index,
+    repositoryId: 'alpha',
+    repositoryName: 'alpha',
+    type: 'push',
+    state: 'success',
+    startedAt: new Date(now - index * 1_000).toISOString(),
+    finishedAt: new Date(now - index * 1_000).toISOString(),
+  }));
+  await writeFile(
+    path.join(operationsDirectory, 'operations-' + new Date().toISOString().slice(0, 10) + '.jsonl'),
+    records.map((record) => JSON.stringify(record)).join('\n') + '\n',
+  );
+
+  const { buildApp } = await import('./app.js');
+  const app = await buildApp();
+  try {
+    const data = (await app.inject({
+      method: 'GET',
+      url: '/api/activity?limit=1&refresh=1',
+      headers: { host: '127.0.0.1:8792' },
+    })).json<ActivityFeedData>();
+    expect(data.sources.operations.truncated).toBe(true);
+    expect(data.summary.operations).toBe(5_000);
+    expect(data.events).toHaveLength(1);
   } finally {
     await app.close();
   }

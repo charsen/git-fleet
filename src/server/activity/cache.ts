@@ -182,7 +182,7 @@ function parseOperationChunk(
 }
 
 /** 把各文件缓存里的记录按保留期过滤、按时间倒序截断，得到最终要展示的操作。 */
-function collectCachedOperations(): OperationRecord[] {
+function collectCachedOperations(): { records: OperationRecord[]; truncated: boolean } {
   const retentionStart = Date.now() - operationLogRetentionDaysValue() * 86_400_000;
   const records: OperationRecord[] = [];
   for (const entry of operationFileCache.values()) {
@@ -191,12 +191,13 @@ function collectCachedOperations(): OperationRecord[] {
       if (Number.isFinite(at) && at >= retentionStart) records.push(record);
     }
   }
-  if (records.length > feedOperationLimit) {
+  const truncated = records.length > feedOperationLimit;
+  if (truncated) {
     records.sort((left, right) =>
       Date.parse(right.finishedAt ?? right.startedAt ?? '') - Date.parse(left.finishedAt ?? left.startedAt ?? ''));
     records.length = feedOperationLimit;
   }
-  return records;
+  return { records, truncated };
 }
 
 /** 把一个分片的新增内容并进缓存；签名不变时零 IO。 */
@@ -238,7 +239,7 @@ async function syncOperationFile(
 /** 读取「值得进动态」的操作记录：按文件增量解析 + 按保留期过滤。 */
 export async function readFeedOperations(
   accept: (record: OperationRecord) => boolean,
-): Promise<OperationRecord[]> {
+): Promise<{ records: OperationRecord[]; truncated: boolean }> {
   let snapshots: Awaited<ReturnType<typeof operationLogSnapshots>>;
   try {
     snapshots = await operationLogSnapshots();
@@ -256,7 +257,9 @@ export async function readFeedOperations(
   // 下次调用继续按需补；命中缓存时这里只剩 stat，成本很低。
   const retentionStart = Date.now() - operationLogRetentionDaysValue() * 86_400_000;
   let retained = 0;
-  for (const snapshot of [...snapshots].reverse()) {
+  let stoppedBeforeOldest = false;
+  const ordered = [...snapshots].reverse();
+  for (const [index, snapshot] of ordered.entries()) {
     await syncOperationFile(snapshot, accept);
     const entry = operationFileCache.get(snapshot.name);
     if (entry) {
@@ -265,9 +268,15 @@ export async function readFeedOperations(
         return Number.isFinite(at) && at >= retentionStart ? count + 1 : count;
       }, 0);
     }
-    if (retained >= feedOperationLimit) break;
+    if (retained >= feedOperationLimit) {
+      // 后面还有更旧的分片没读：它们即便为空也不能断言「没有更多」，
+      // 保守标成截断，避免页面对「更早还有操作」只字不提。
+      stoppedBeforeOldest = index < ordered.length - 1;
+      break;
+    }
   }
-  return collectCachedOperations();
+  const collected = collectCachedOperations();
+  return { records: collected.records, truncated: collected.truncated || stoppedBeforeOldest };
 }
 
 /** 丢掉全部缓存；下一次请求重新扫。 */
