@@ -402,7 +402,10 @@ html.workspace-open .app-shell { width: calc(100vw - var(--fleet-page-gutter, 0p
 .workspace-change-status[data-status='A'] { color: var(--color-success); }
 .workspace-change-status[data-status='D'] { color: var(--color-red); }
 .workspace-rename-note { margin: 0; padding: 10px 14px; overflow-wrap: anywhere; }
-.workspace-commit-file-diff { overflow-x: auto; }
+/* 只为宽补丁提供横向滚动：overflow-x 非 visible 时另一轴会算成 auto，
+   于是每个文件块都变成独立的纵向滚动容器（抽屉里就会出现第二条竖向滚动条）。
+   纵向交给外层列表/预览滚动，这里显式关掉。 */
+.workspace-commit-file-diff { overflow-x: auto; overflow-y: hidden; }
 .workspace-commit-file-diff .diff-view { width: max-content; min-width: 100%; min-height: 0; max-height: none; overflow: visible; }
 @media (max-width: 1150px) {
   .workspace-commit-meta { padding: 16px; }
