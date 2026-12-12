@@ -14,12 +14,12 @@
 
 | 平台 | 架构 | 格式 | 发行方式 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| macOS | arm64 | dmg | 直装 | 0.2.1 已发布 |
-| macOS | x64 | dmg | 直装 | 0.2.1 已发布 |
-| Windows | x64 | exe | 直装 | 0.2.1 已发布 |
-| Windows | arm64 | exe | 直装 | 0.2.1 已发布 |
-| Linux | x64 | AppImage / deb | 直装 | 0.2.1 已发布 |
-| Linux | arm64 | AppImage / deb | 直装 | 0.2.1 已发布 |
+| macOS | arm64 | dmg | 直装 | 0.4.2 已发布（见 [BUILD.md](BUILD.md)） |
+| macOS | x64 | dmg | 直装 | 0.4.2 已发布（见 [BUILD.md](BUILD.md)） |
+| Windows | x64 | exe | 直装 | 0.4.2 已发布（见 [BUILD.md](BUILD.md)） |
+| Windows | arm64 | exe | 直装 | 0.4.2 已发布（见 [BUILD.md](BUILD.md)） |
+| Linux | x64 | AppImage / deb | 直装 | 0.4.2 已发布（见 [BUILD.md](BUILD.md)） |
+| Linux | arm64 | AppImage / deb | 直装 | 0.4.2 已发布（见 [BUILD.md](BUILD.md)） |
 
 服务端用 `process.platform` / `process.arch` 上报；`darwin` 映射为 `macos`，其余原样。没有 universal 包，macOS 只发 arm64/x64 精确包。
 

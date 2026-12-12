@@ -22,7 +22,7 @@ Worktree 工作流与操作反馈版本：Worktree 历史/路径/状态/操作�
 | Windows | arm64 | `Moo-Fleet-0.4.2-windows-arm64-setup.exe` | 107,744,842 | `c7357fdcc8644a57a4acba6582b7d65a84234ee58092c3b2a141993f5002cd51` |
 | Windows | arm64 | `Moo-Fleet-0.4.2-windows-arm64.exe` | 97,997,678 | `806bcdc4757f431d672e7b6e7a5e683ace2ed8054cb22c3f7ad3e832db5a94fa` |
 
-- 门禁：`bash scripts/verify-build.sh` 10 件大小/SHA 全过 + macOS 两 DMG spctl accepted + stapler；`zsh scripts/verify-feedback-token.sh 0.4.2` 10 件全部带 Token；`zsh scripts/verify-desktop-packages.sh 0.4.2` 通过；`zsh scripts/release-signing.sh verify 0.4.2` 通过（macOS developer-id+notarized，Linux/Windows 未签名）。
+- 门禁：`bash scripts/verify-build.sh` 10 件大小/SHA 全过 + macOS 两 DMG spctl accepted + stapler；`zsh scripts/verify-feedback-token.sh 0.4.2` 10 件全部带 Token（缺任一预期产物会 exit 1，局部检查才设 `MOO_FLEET_ALLOW_MISSING=1`）；`zsh scripts/verify-desktop-packages.sh 0.4.2` 通过；`zsh scripts/release-signing.sh verify 0.4.2` 通过（macOS developer-id+notarized，Linux/Windows 未签名）。
 - 清单：`release/Moo-Fleet-0.4.2-artifacts.json`、`SHA256SUMS-0.4.2.txt`、`Moo-Fleet-0.4.2-release-notes.md`。
 - cloud：版本 id `119371351290966016`，八件全部七牛直传并发布；六平台 `updates/check` 的 version/build/size/sha256 与本地逐字节一致。
 - 官网：`mooeen-com/public/fleet/` 已同步版本、文件名、SHA-256 与八条 cloud 地址；提交 `751ab17` 已推送 Gitee `origin/main`，线上部署由站点流程另行执行（当前线上仍为 0.4.1）。
