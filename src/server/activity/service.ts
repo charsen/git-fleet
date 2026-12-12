@@ -484,7 +484,7 @@ export async function loadActivityFeed(options: ActivityQuery): Promise<Activity
   // （只按 !fresh 判断时会把这个新结果丢掉）。
   const rebuild = options.refresh || !fresh;
   const base = rebuild
-    ? await buildBaseFlight(key, async () => {
+    ? await buildBaseFlight.run(key, async () => {
         const built = await buildBase(options, window, config);
         // 写缓存放在共享 Promise 内部：并发等待者醒来时缓存已经就绪，
         // 不会在「刚 resolve、还没 remember」的缝隙里再起一轮扫描。

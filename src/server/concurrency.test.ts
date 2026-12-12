@@ -56,11 +56,11 @@ describe('createSingleFlight', () => {
     const flight = createSingleFlight<string, number>();
     let runs = 0;
     let release: (value: number) => void = () => {};
-    const first = flight('base', () => {
+    const first = flight.run('base', () => {
       runs += 1;
       return new Promise<number>((resolve) => { release = resolve; });
     });
-    const second = flight('base', async () => {
+    const second = flight.run('base', async () => {
       runs += 1;
       return 2;
     });
@@ -79,19 +79,19 @@ describe('createSingleFlight', () => {
       runs += 1;
       return runs;
     };
-    expect(await flight('base', run)).toBe(1);
-    expect(await flight('base', run)).toBe(2);
+    expect(await flight.run('base', run)).toBe(1);
+    expect(await flight.run('base', run)).toBe(2);
     expect(runs).toBe(2);
   });
 
   it('失败共享给并发调用，且不会卡住下一次', async () => {
     const flight = createSingleFlight<string, number>();
-    const failing = flight('base', async () => { throw new Error('boom'); });
-    const joined = flight('base', async () => 1);
+    const failing = flight.run('base', async () => { throw new Error('boom'); });
+    const joined = flight.run('base', async () => 1);
     await expect(failing).rejects.toThrow('boom');
     await expect(joined).rejects.toThrow('boom');
     expect(flight.pending).toBe(0);
-    await expect(flight('base', async () => 7)).resolves.toBe(7);
+    await expect(flight.run('base', async () => 7)).resolves.toBe(7);
   });
 
   it('不同 key 各自执行', async () => {
@@ -101,7 +101,7 @@ describe('createSingleFlight', () => {
       runs += 1;
       return value;
     };
-    const [left, right] = await Promise.all([flight('a', () => run(1)), flight('b', () => run(2))]);
+    const [left, right] = await Promise.all([flight.run('a', () => run(1)), flight.run('b', () => run(2))]);
     expect([left, right]).toEqual([1, 2]);
     expect(runs).toBe(2);
   });

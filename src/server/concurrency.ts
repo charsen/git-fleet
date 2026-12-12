@@ -14,21 +14,30 @@
  * 没有这层合并时，每个请求都会把几十个仓库重新扫一遍。共享的是**正在进行的
  * Promise**：成功/失败都只跑一次，结束后立刻释放，下一次请求照常重新计算。
  */
-export function createSingleFlight<K, V>(): ((key: K, run: () => Promise<V>) => Promise<V>) & { pending: number } {
+export interface SingleFlight<K, V> {
+  /** 同 key 的并发调用共享第一次执行的 Promise；结束后立刻释放。 */
+  run(key: K, task: () => Promise<V>): Promise<V>;
+  /** 正在执行的 key 数量（测试与诊断用）。 */
+  readonly pending: number;
+}
+
+export function createSingleFlight<K, V>(): SingleFlight<K, V> {
   const inFlight = new Map<K, Promise<V>>();
-  const flight = (key: K, run: () => Promise<V>): Promise<V> => {
-    const existing = inFlight.get(key);
-    if (existing) return existing;
-    const promise = run().finally(() => {
-      // 只清理自己那一条：万一 key 已被新一轮覆盖，不能把新的删掉。
-      if (inFlight.get(key) === promise) inFlight.delete(key);
-    });
-    inFlight.set(key, promise);
-    return promise;
+  return {
+    run(key, task) {
+      const existing = inFlight.get(key);
+      if (existing) return existing;
+      const promise = task().finally(() => {
+        // 只清理自己那一条：万一 key 已被新一轮覆盖，不能把新的删掉。
+        if (inFlight.get(key) === promise) inFlight.delete(key);
+      });
+      inFlight.set(key, promise);
+      return promise;
+    },
+    get pending() {
+      return inFlight.size;
+    },
   };
-  return Object.defineProperty(flight, 'pending', {
-    get: () => inFlight.size,
-  }) as typeof flight & { pending: number };
 }
 
 export async function mapWithConcurrency<T, R>(
