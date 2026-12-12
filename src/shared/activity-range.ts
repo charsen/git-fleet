@@ -96,7 +96,3 @@ export function readStoredActivityRange(raw: string | null): ActivityRangeDays {
   }
 }
 
-/** 查询缓存键：天数决定窗口，窗口又决定数据。 */
-export function activityRangeKey(days: ActivityRangeDays): string {
-  return `${days}d`;
-}

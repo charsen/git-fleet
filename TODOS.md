@@ -595,3 +595,8 @@
 - [x] **请求体上限显式化**：Fastify `bodyLimit` 固定 1 MB 并补路由测试（超限 413），不再依赖框架默认值。
 - [ ] **zod 3.25.76 命中 GHSA-mrhx-c7xc-m3w5**（"oversized constrained collections" 内存放大，修复在 zod 4.6.6+）：升级 zod 4 是破坏性变更，需要单独一轮迁移；当前 API 仅 loopback、有 token 与 1 MB 请求体上限，利用面受限。
 - [ ] **glob / minimatch 中危**（来自 `@fastify/static` 与 `eslint` 的传递依赖）：`npm audit fix` 会跨大版本，暂不自动升级；待上游放宽或安排一次依赖升级。
+
+## 死代码巡检（2026-12-13）
+
+- [x] **删除全仓零引用的导出**：`SortModeValue` / `OperationTypeFilterValue` / `OperationStateFilterValue`、`activityRangeKey`、`ResolveConflictsBulkRequest`、`InitializeBackupRequest`、`TrashLocalSessionResultItem`（扫描脚本同时覆盖 src、tests、scripts）。
+- [ ] 仅文件内使用的类型仍有 179 个带 `export`：纯表面收敛，触碰对应文件时顺手去掉，不单独大改。

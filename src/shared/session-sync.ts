@@ -102,8 +102,6 @@ export const initializeBackupSchema = z.object({
    */
   upgradeLegacy: z.boolean().optional(),
 });
-export type InitializeBackupRequest = z.infer<typeof initializeBackupSchema>;
-
 /**
  * 机器可读的错误码：选中的目录是 v0.3 的会话备份仓，需要用户确认后才能覆盖升级。
  * 服务端放在 409 响应的 `code` 里，前端据此把它变成一次确认流程而不是红字报错。
@@ -183,8 +181,6 @@ export const trashLocalSessionResultItemSchema = localSessionParamsSchema.extend
   /** 单项失败不会中断同批其他会话；部分成功也会在这里说明。 */
   error: z.string().nullable(),
 });
-export type TrashLocalSessionResultItem = z.infer<typeof trashLocalSessionResultItemSchema>;
-
 export const trashLocalSessionsResultSchema = z.object({
   items: z.array(trashLocalSessionResultItemSchema),
   /** 有远端且本批墓碑已上传时为 true；本机-only 删除保持 false。 */

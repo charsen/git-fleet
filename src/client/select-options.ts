@@ -1,5 +1,4 @@
 import type { Component } from 'vue';
-import type { OperationRecord, RepositorySortMode } from '../shared/contracts';
 
 /** 自定义下拉的统一选项形状；`SelectMenu.vue` 与各调用方共用同一份定义。 */
 export interface SelectMenuOption {
@@ -76,6 +75,3 @@ export const aiCommitPolicyOptions: SelectMenuOption[] = [
 ];
 
 /** 排序/筛选下拉的取值类型收窄，避免调用方各自断言。 */
-export type SortModeValue = RepositorySortMode;
-export type OperationTypeFilterValue = OperationRecord['type'] | 'all';
-export type OperationStateFilterValue = OperationRecord['state'] | 'all';
