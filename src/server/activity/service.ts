@@ -11,7 +11,7 @@ import {
   type ActivityRangeDays,
   type ActivityWindow,
 } from '../../shared/activity-range.js';
-import { mapWithConcurrency } from '../concurrency.js';
+import { createSingleFlight, mapWithConcurrency } from '../concurrency.js';
 import { loadRepositories, resolveRepositoryPath } from '../config/store.js';
 import { runGit, runGitText } from '../git/runner.js';
 import { operationLogRetentionDaysValue } from '../operations/service.js';
@@ -86,6 +86,11 @@ interface CacheEntry {
 type RepositoryConfigFile = Awaited<ReturnType<typeof loadRepositories>>;
 
 const cache = new Map<string, CacheEntry>();
+/**
+ * 同一窗口的 base 同时只建一份：首屏、60 秒轮询、手动刷新和第二个窗口
+ * 可能在同一时刻各来一次，没有合并就会把几十个仓库重复扫几遍。
+ */
+const buildBaseFlight = createSingleFlight<string, ActivityBase>();
 
 /**
  * 缓存键：窗口、范围、作者之外还要带上「哪一天」和仓库配置指纹。
@@ -478,8 +483,15 @@ export async function loadActivityFeed(options: ActivityQuery): Promise<Activity
   // 重建结果必须无条件写回，否则紧接着的翻页/切回又会拿到刷新前的旧窗口
   // （只按 !fresh 判断时会把这个新结果丢掉）。
   const rebuild = options.refresh || !fresh;
-  const base = rebuild ? await buildBase(options, window, config) : cached.base;
-  if (rebuild) rememberCache(key, base);
+  const base = rebuild
+    ? await buildBaseFlight(key, async () => {
+        const built = await buildBase(options, window, config);
+        // 写缓存放在共享 Promise 内部：并发等待者醒来时缓存已经就绪，
+        // 不会在「刚 resolve、还没 remember」的缝隙里再起一轮扫描。
+        rememberCache(key, built);
+        return built;
+      })
+    : cached.base;
   // 搜索在整窗事件上做，再重新汇总：摘要与日期头必须跟筛选结果一致，
   // 否则「搜到 3 条」下面却写着 62 次提交。
   const events = options.query ? filterActivityEvents(base.events, options.query) : base.events;

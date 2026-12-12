@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mapWithConcurrency } from './concurrency.js';
+import { createSingleFlight, mapWithConcurrency } from './concurrency.js';
 
 describe('mapWithConcurrency', () => {
   it('保持与输入等长且同序', async () => {
@@ -48,5 +48,61 @@ describe('mapWithConcurrency', () => {
         return item;
       }),
     ).rejects.toThrow('boom');
+  });
+});
+
+describe('createSingleFlight', () => {
+  it('同 key 的并发调用共享一次执行', async () => {
+    const flight = createSingleFlight<string, number>();
+    let runs = 0;
+    let release: (value: number) => void = () => {};
+    const first = flight('base', () => {
+      runs += 1;
+      return new Promise<number>((resolve) => { release = resolve; });
+    });
+    const second = flight('base', async () => {
+      runs += 1;
+      return 2;
+    });
+    expect(flight.pending).toBe(1);
+    release(1);
+    await expect(first).resolves.toBe(1);
+    await expect(second).resolves.toBe(1);
+    expect(runs).toBe(1);
+    expect(flight.pending).toBe(0);
+  });
+
+  it('结束后新的调用会重新执行', async () => {
+    const flight = createSingleFlight<string, number>();
+    let runs = 0;
+    const run = async () => {
+      runs += 1;
+      return runs;
+    };
+    expect(await flight('base', run)).toBe(1);
+    expect(await flight('base', run)).toBe(2);
+    expect(runs).toBe(2);
+  });
+
+  it('失败共享给并发调用，且不会卡住下一次', async () => {
+    const flight = createSingleFlight<string, number>();
+    const failing = flight('base', async () => { throw new Error('boom'); });
+    const joined = flight('base', async () => 1);
+    await expect(failing).rejects.toThrow('boom');
+    await expect(joined).rejects.toThrow('boom');
+    expect(flight.pending).toBe(0);
+    await expect(flight('base', async () => 7)).resolves.toBe(7);
+  });
+
+  it('不同 key 各自执行', async () => {
+    const flight = createSingleFlight<string, number>();
+    let runs = 0;
+    const run = async (value: number) => {
+      runs += 1;
+      return value;
+    };
+    const [left, right] = await Promise.all([flight('a', () => run(1)), flight('b', () => run(2))]);
+    expect([left, right]).toEqual([1, 2]);
+    expect(runs).toBe(2);
   });
 });
