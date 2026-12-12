@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import type {
   ActivityFeedData,
   ActivityFeedEvent,
@@ -56,7 +56,7 @@ const commitScanCacheMaxEntries = 80;
  * 重写整份，重启后还得先解析全部仓才用得上。一仓一文件时只读写变化的那一仓，
  * 加载也按需（见 loadCommitRecord）。
  */
-const commitCacheVersion = 1;
+const commitCacheVersion = 2;
 const commitCacheMaxBytes = 32 * 1024 * 1024;
 const commitCacheWriteDelayMs = 1_000;
 const commitCacheTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -256,10 +256,73 @@ function emptyScan(repository: RepositoryConfig): RepositoryScan {
   };
 }
 
-/** refs + HEAD 的当前 sha；没有引用（空仓库）时返回 null，不缓存。 */
-async function repositorySignature(cwd: string): Promise<string | null> {
+/** 一个路径的「内容可能变了」判据；不存在时用 - 占位，与「存在但为空」区分开。 */
+async function pathSignature(target: string): Promise<string> {
   try {
-    return await runGitText(cwd, ['rev-parse', '--branches', '--remotes', '--tags', 'HEAD'], 5_000);
+    const info = await lstat(target);
+    return info.mtimeMs + ':' + info.size + ':' + info.ino;
+  } catch {
+    return '-';
+  }
+}
+
+/** 递归列出引用目录下的文件状态；引用层级（refs/remotes/<remote>/<branch>）不会太深。 */
+async function collectRefStats(directory: string, relative: string, out: string[], depth: number): Promise<void> {
+  if (depth > 6) throw new Error('引用目录层级异常');
+  const entries = await readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const childRelative = relative === '' ? entry.name : relative + '/' + entry.name;
+    const absolute = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      await collectRefStats(absolute, childRelative, out, depth + 1);
+      continue;
+    }
+    out.push(childRelative + '=' + await pathSignature(absolute));
+  }
+}
+
+/**
+ * 引用指纹：用文件状态判断「引用有没有动」，省掉每个仓库一次 git 进程。
+ *
+ * git log --branches --remotes --tags HEAD 能看到的提交完全由 .git 里的引用决定：
+ * HEAD、packed-refs、shallow 与 refs/{heads,remotes,tags} 下的文件。新提交、fetch、
+ * 建删分支或 tag、git gc 打包，都会改动它们的 mtime / inode / 内容，所以这些状态
+ * 合起来等价于 rev-parse 的答案，而代价只是几次 stat。
+ *
+ * 读不出来、.git 不是目录（worktree / submodule 的 gitdir 在别处）时返回 null，
+ * 调用方退回 git rev-parse。宁可多起一次进程，也不能拿旧数据糊弄用户。
+ */
+async function refsFingerprint(cwd: string): Promise<string | null> {
+  const dotGit = path.join(cwd, '.git');
+  try {
+    if (!(await stat(dotGit)).isDirectory()) return null;
+    const parts = [(await readFile(path.join(dotGit, 'HEAD'), 'utf8')).trim()];
+    for (const name of ['HEAD', 'packed-refs', 'shallow', 'ORIG_HEAD']) {
+      parts.push(name + '=' + await pathSignature(path.join(dotGit, name)));
+    }
+    const refsDirectory = path.join(dotGit, 'refs');
+    const refs: string[] = [];
+    try {
+      await collectRefStats(refsDirectory, '', refs, 0);
+    } catch (error) {
+      // refs 目录还不存在（刚 init、还没有任何提交）：这是确定的空集合，不是错误
+      if (!(error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT')) throw error;
+    }
+    refs.sort();
+    parts.push(refs.join('\n'));
+    return 'refs:' + parts.join('|');
+  } catch {
+    return null;
+  }
+}
+
+/** 仓库指纹：优先用文件状态，读不出来时退回 git rev-parse。 */
+async function repositoryFingerprint(cwd: string): Promise<string | null> {
+  const refs = await refsFingerprint(cwd);
+  if (refs !== null) return refs;
+  try {
+    const output = await runGitText(cwd, ['rev-parse', '--branches', '--remotes', '--tags', 'HEAD'], 5_000);
+    return 'git:' + output;
   } catch {
     return null;
   }
@@ -403,7 +466,7 @@ async function scanRepository(
   globalEmail: string | null,
 ): Promise<RepositoryScan> {
   const emails = needEmails ? await repositoryEmails(cwd, globalEmail) : [];
-  const signature = await repositorySignature(cwd);
+  const signature = await repositoryFingerprint(cwd);
   if (signature !== null) {
     let cached = commitScanCache.get(cwd);
     if (!cached) {
@@ -415,8 +478,8 @@ async function scanRepository(
         cached = persisted;
       }
     }
-    // 签名是 refs + HEAD 的完整 sha 列表，相等就说明提交集合没变；不再另设 TTL，
-    // 否则重启/长时间空闲后还要白白重跑一遍 git log。
+    // 指纹覆盖了全部引用，相等就说明提交集合没变；不再另设 TTL，否则重启或长时间
+    // 空闲后还要白白重跑一遍 git log。
     if (cached && cached.signature === signature) {
       return finalizeRepositoryScan(repository, cached.commits, cached.hitLimit, window, emails);
     }

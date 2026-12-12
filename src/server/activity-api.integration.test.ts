@@ -226,6 +226,13 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     const hydrated = (await get('?q=' + encodeURIComponent('cache-test') + '&refresh=1')).json<ActivityFeedData>();
     expect(hydrated.summary.operations).toBe(1);
 
+    // 引用指纹必须覆盖 tag：新建 tag 后 refresh=1 要立刻看到装饰，不能吃旧缓存。
+    await execute('git', ['-C', alpha, 'tag', 'v-cache-probe']);
+    const tagged = (await get('?q=' + encodeURIComponent('v-cache-probe') + '&refresh=1')).json<ActivityFeedData>();
+    const taggedGroup = tagged.events.find((event) => event.kind === 'commit-group');
+    expect(tagged.summary.commits).toBe(1);
+    expect(taggedGroup?.commits?.some((commit) => commit.tags.includes('v-cache-probe'))).toBe(true);
+
     // 单仓扫描缓存同样落盘（一仓一个文件）；清空内存后仍能恢复提交。
     const commitCacheDir = path.join(root, 'fleet', '.data', 'activity-commit-scan');
     expect((await readdir(commitCacheDir)).length).toBeGreaterThan(0);
