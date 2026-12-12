@@ -223,6 +223,8 @@ export async function startUpdateDownload(
   const directory = path.join(dataHome(), 'updates');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await sweepPartialDownloads(directory);
+  // 即使用户这次没下完，也顺手把旧版本安装包收敛到最近 3 个。
+  await pruneUpdateDirectory(directory).catch(() => undefined);
   const destination = path.join(directory, fileName);
   state = {
     status: 'downloading',

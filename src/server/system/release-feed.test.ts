@@ -135,6 +135,25 @@ describe('checkLatestRelease', () => {
     expect((await checkLatestRelease('0.2.0')).reason).toContain('超时');
   });
 
+  it('同一地址不再返回校验信息时清掉旧摘要', async () => {
+    const withSha = {
+      ...availablePayload(),
+      download: { url: 'https://cdn.test/reused.dmg', size: 100, sha256: 'ab'.repeat(32) },
+    };
+    const withoutSha = {
+      ...availablePayload(),
+      download: { url: 'https://cdn.test/reused.dmg' },
+    };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(json(withSha))
+      .mockResolvedValueOnce(json(withoutSha)));
+
+    await checkLatestRelease('0.2.0');
+    expect(artifactExpectation('https://cdn.test/reused.dmg')).not.toBeNull();
+    await checkLatestRelease('0.2.0');
+    expect(artifactExpectation('https://cdn.test/reused.dmg')).toBeNull();
+  });
+
   it('更新服务返回超大内容时按失败处理', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x'.repeat(300 * 1024), { status: 200 })));
     const result = await checkLatestRelease('0.2.0');

@@ -247,6 +247,9 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
   const downloadSha256 = /^[a-f0-9]{64}$/.test(rawSha) ? rawSha : null;
   if (downloadSize !== null || downloadSha256 !== null) {
     rememberArtifactExpectation(downloadUrl, { size: downloadSize, sha256: downloadSha256 });
+  } else {
+    // 同一个地址这次没给校验信息：清掉旧条目，别拿上一次的摘要去校验新文件。
+    artifactExpectations.delete(downloadUrl);
   }
 
   return {
