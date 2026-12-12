@@ -2351,6 +2351,8 @@ const activeFocusLayers = computed(() => {
   const layers: string[] = [];
   if (selectedRepository.value) layers.push(`repository:${selectedRepository.value.config.id}`);
   else if (historyOpen.value) layers.push('history');
+  // 动态里的提交抽屉是最上层：它自己算一层，主界面才会被 inert 并锁住滚动。
+  if (activityCommitTarget.value) layers.push(`activity-commit:${activityCommitTarget.value.hash}`);
   if (shortcutHelpOpen.value) layers.push('shortcuts');
   if (cloneDialogOpen.value) layers.push('clone');
   if (manageOpen.value) layers.push('manage');

@@ -2521,6 +2521,8 @@ await sleep(900);
 const commitDrawer = JSON.parse(await ev(`JSON.stringify({
   commit: !!document.querySelector('.activity-commit-drawer'),
   repo: !!document.querySelector('.repo-workspace-shell'),
+  locked: document.documentElement.classList.contains('scroll-locked'),
+  bodyOverflow: getComputedStyle(document.body).overflow,
   hash: document.querySelector('.activity-commit-drawer .workspace-commit-meta code')?.textContent.trim() ?? '',
   stat: document.querySelector('.activity-commit-drawer .workspace-commit-summary')?.textContent.replace(/\\s+/g, ' ').trim() ?? '',
   files: document.querySelectorAll('.activity-commit-drawer .workspace-file-row, .activity-commit-drawer .file-tree-directory').length,
@@ -2528,9 +2530,19 @@ const commitDrawer = JSON.parse(await ev(`JSON.stringify({
   title: document.querySelector('#activity-commit-title')?.textContent.trim() ?? '',
 })`));
 await shot('18-activity-commit-drawer.png');
+// 抽屉打开时主界面必须锁住滚动：滚轮只能滚抽屉里的内容，
+// 否则会穿透到背后的时间线，右侧还会同时出现两条滚动条。
+const drawerWheel = JSON.parse(await ev(`JSON.stringify((() => {
+  window.scrollTo(0, 0);
+  const pinned = Math.round(window.scrollY);
+  const body = document.querySelector('.commit-drawer-body');
+  body?.dispatchEvent(new WheelEvent('wheel', { deltaY: 900, bubbles: true, cancelable: true }));
+  return { pinned, afterBackgroundWheel: Math.round(window.scrollY), scrollable: !!body && body.scrollHeight > body.clientHeight };
+})())`));
 await pressEsc();
 await sleep(400);
 const commitDrawerClosed = await ev(`!document.querySelector('.activity-commit-drawer')`);
+const commitDrawerUnlocked = await ev(`!document.documentElement.classList.contains('scroll-locked')`);
 // 抽屉里的仓库名：先关提交抽屉，再进仓库，不叠两层
 await ev(`document.querySelector('.activity-card--commit .activity-commit')?.click()`);
 await sleep(900);
@@ -2558,7 +2570,10 @@ await runGroup(
   add('点提交行弹出提交抽屉（不进仓库）', ${JSON.stringify(activityCommitClicked)} !== null && commit.commit && !commit.repo, 'hash=' + ${JSON.stringify(activityCommitClicked)} + ' repo=' + commit.repo);
   add('抽屉显示这次提交的标题与摘要', Boolean(commit.title) && commit.stat.length > 0, (commit.title || '无标题') + ' | ' + (commit.stat || '无摘要'));
   add('抽屉渲染了文件补丁', commit.files > 0 && commit.diffs > 0, commit.files + ' file / ' + commit.diffs + ' diff');
+  add('抽屉打开时主界面锁住滚动', commit.locked && commit.bodyOverflow === 'hidden', commit.locked + ' / body:' + commit.bodyOverflow);
+  add('滚轮不会穿透到背后页面', ${JSON.stringify(drawerWheel)}.afterBackgroundWheel === ${JSON.stringify(drawerWheel)}.pinned, 'pageY ' + ${JSON.stringify(drawerWheel)}.pinned + ' → ' + ${JSON.stringify(drawerWheel)}.afterBackgroundWheel);
   add('Esc 关闭提交抽屉', ${JSON.stringify(commitDrawerClosed)}, '${commitDrawerClosed}');
+  add('关闭抽屉后恢复滚动', ${JSON.stringify(commitDrawerUnlocked)}, '${commitDrawerUnlocked}');
   add('抽屉里的仓库名先进仓库、不叠两层', ${JSON.stringify(switchedToRepo.repo && !switchedToRepo.commit)}, JSON.stringify(${JSON.stringify(switchedToRepo)}));
   add('整张卡的空隙仍然进仓库', ${JSON.stringify(activityCardClicked)} && ${JSON.stringify(activityRepoDrawer)} && ${JSON.stringify(activityRepoClosed)}, '${activityRepoDrawer}');
 `,
