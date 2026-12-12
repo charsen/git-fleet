@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ReleaseCheckResult } from '../../shared/contracts.js';
 import { releasesUrl } from '../../shared/app-links.js';
+import { buildNumber } from '../../shared/version.js';
 
 /**
  * 查询云端最新发布版本。
@@ -27,7 +28,7 @@ interface ApiPayload {
   mandatory?: boolean;
   action?: string;
   reason?: string | null;
-  latest?: { version?: string; notes?: string | null } | null;
+  latest?: { version?: string; build_number?: number | string | null; notes?: string | null } | null;
   download?: { url?: string; size?: number | string; sha256?: string | null } | null;
   store_url?: string | null;
   error?: { code?: string; message?: string } | null;
@@ -66,19 +67,8 @@ export async function installId(): Promise<string> {
   return value;
 }
 
-/**
- * 与服务端/打包脚本一致的构建号：major*10000 + minor*100 + patch。
- * `scripts/build-macos-app.sh` 用它写 CFBundleVersion；这里让同版本重打的包
- * 也能被云端识别为「更高构建号」。版本里带预发布后缀时退回纯版本比较。
- */
-export function buildNumber(version: string): number | null {
-  const parts = version.trim().replace(/^v/i, '').split(/[.+-]/).slice(0, 3);
-  if (parts.length < 2) return null;
-  const numbers = parts.map((part) => Number.parseInt(part, 10));
-  if (numbers.some((value) => !Number.isFinite(value) || value < 0)) return null;
-  const [major = 0, minor = 0, patch = 0] = numbers;
-  return Math.max(1, major * 10_000 + minor * 100 + patch);
-}
+// 构建号公式与客户端「同版本重打包」判断共用一份实现。
+export { buildNumber } from '../../shared/version.js';
 
 function platform(): string {
   if (process.platform === 'darwin') return 'macos';
@@ -86,9 +76,15 @@ function platform(): string {
   return process.platform;
 }
 
+function latestBuildNumber(payload: ApiPayload): number | null {
+  const raw = Number(payload.latest?.build_number);
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
 function failure(checkedAt: string, reason: string): ReleaseCheckResult {
   return {
     latest: null,
+    latestBuild: null,
     releaseUrl: releasesUrl,
     action: null,
     storeUrl: null,
@@ -198,6 +194,7 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
 
     return {
       latest: payload.latest?.version ?? null,
+      latestBuild: latestBuildNumber(payload),
       releaseUrl: releasesUrl,
       action: null,
       storeUrl: null,
@@ -220,6 +217,7 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
     }
     return {
       latest: version,
+      latestBuild: latestBuildNumber(payload),
       releaseUrl: releasesUrl,
       action: 'open_store',
       storeUrl: payload.store_url,
@@ -246,6 +244,7 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
 
   return {
     latest: version,
+    latestBuild: latestBuildNumber(payload),
     releaseUrl: downloadUrl,
     action: 'download',
     storeUrl: null,

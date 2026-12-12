@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareVersions, isNewerVersion, parseVersion } from './version.js';
+import { buildNumber, compareVersions, isNewerRelease, isNewerVersion, parseVersion } from './version.js';
 
 describe('parseVersion', () => {
   it('accepts a plain semver and strips the release tag prefix', () => {
@@ -47,5 +47,33 @@ describe('isNewerVersion', () => {
   it('stays quiet when the upstream tag cannot be parsed', () => {
     expect(isNewerVersion(null, '0.1.35')).toBe(false);
     expect(isNewerVersion('nightly', '0.1.35')).toBe(false);
+  });
+});
+
+describe('buildNumber', () => {
+  it('matches the packaging formula', () => {
+    expect(buildNumber('0.1.35')).toBe(135);
+    expect(buildNumber('0.2.1')).toBe(201);
+    expect(buildNumber('1.2.3')).toBe(10203);
+    expect(buildNumber('v0.4.2-rc.1')).toBe(402);
+  });
+
+  it('returns null for versions it cannot read', () => {
+    expect(buildNumber('dev')).toBeNull();
+    expect(buildNumber('0.1')).toBeNull();
+  });
+});
+
+describe('isNewerRelease', () => {
+  it('treats a higher build of the same version as an update', () => {
+    expect(isNewerRelease('0.4.2', 403, '0.4.2', 402)).toBe(true);
+    expect(isNewerRelease('0.4.2', 402, '0.4.2', 402)).toBe(false);
+    expect(isNewerRelease('0.4.2', 401, '0.4.2', 402)).toBe(false);
+  });
+
+  it('falls back to version comparison when a build number is missing', () => {
+    expect(isNewerRelease('0.4.3', null, '0.4.2', 402)).toBe(true);
+    expect(isNewerRelease('0.4.2', null, '0.4.2', 402)).toBe(false);
+    expect(isNewerRelease(null, 999, '0.4.2', 402)).toBe(false);
   });
 });

@@ -183,7 +183,7 @@ import {
 } from './repository-action-availability';
 import { rootNameFromPath } from './root-identity';
 import { appVersion } from './app-version';
-import { isNewerVersion } from '../shared/version';
+import { buildNumber, isNewerRelease } from '../shared/version';
 import { releasesUrl, repositoryUrl } from '../shared/app-links';
 import { cloneAuthState as detectCloneAuth, cleanCloneError, cloneFailureHint } from './clone-auth';
 import { cloneProgressText, cloneProgressWidth as cloneProgressWidthOf } from './clone-progress';
@@ -7681,7 +7681,12 @@ const updatePanel = ref<HTMLElement | null>(null);
 const updateTrigger = ref<HTMLElement | null>(null);
 const releaseCheck = ref<ReleaseCheckResult | null>(null);
 /** 上游版本号比当前新；解析不出来时为 false，宁可不说有新版本。 */
-const updateAvailable = computed(() => isNewerVersion(releaseCheck.value?.latest, appVersion));
+const updateAvailable = computed(() => isNewerRelease(
+  releaseCheck.value?.latest,
+  releaseCheck.value?.latestBuild,
+  appVersion,
+  buildNumber(appVersion),
+));
 const updateSignalLabel = computed(() => {
   if (updateCheckBusy.value) return '正在检查更新';
   if (updateAvailable.value) return `发现新版本 v${releaseCheck.value?.latest}`;
@@ -7728,6 +7733,7 @@ async function checkForUpdates(silent = false): Promise<void> {
   } catch (error) {
     releaseCheck.value = {
       latest: null,
+      latestBuild: null,
       releaseUrl: releasesUrl,
       action: null,
       storeUrl: null,

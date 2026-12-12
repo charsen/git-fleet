@@ -22,7 +22,7 @@ function availablePayload(): Record<string, unknown> {
     update_available: true,
     mandatory: false,
     action: 'download',
-    latest: { version: '0.2.1', notes: '修复若干问题' },
+    latest: { version: '0.2.1', build_number: 201, notes: '修复若干问题' },
     download: { url: 'https://cdn.test/moo-fleet-0.2.1.dmg' },
     reason: null,
   };
@@ -63,6 +63,7 @@ describe('checkLatestRelease', () => {
     const result = await checkLatestRelease('0.2.0');
 
     expect(result.latest).toBe('0.2.1');
+    expect(result.latestBuild).toBe(201);
     expect(result.releaseUrl).toBe('https://cdn.test/moo-fleet-0.2.1.dmg');
     expect(result.reason).toBeNull();
 

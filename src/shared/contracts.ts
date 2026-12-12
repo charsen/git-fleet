@@ -1649,6 +1649,8 @@ export interface CloneProgress {
 export interface ReleaseCheckResult {
   /** 上游最新版本号（已去掉 `v` 前缀）；查询失败或没有发布记录时为 null。 */
   latest: string | null;
+  /** 最新版本的构建号；云端没给时为 null。同版本重打包靠它识别。 */
+  latestBuild: number | null;
   /** 对应的发布页地址；可直接下载时就是安装包地址，否则是发布页。 */
   releaseUrl: string | null;
   /** 更新动作：应用内下载，或引导到应用商店。 */

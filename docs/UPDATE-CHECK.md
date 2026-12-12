@@ -38,8 +38,8 @@
 
 ## 5. install_id
 
-- 存在 Electron 用户数据目录 `install-id`，UUID，权限 0600；
-- 服务端每次检查读取同一 ID。
+- 存在平台数据目录（见 [OPERATIONS.md](OPERATIONS.md) 的「数据目录」）下的 `install-id`，UUID，权限 0600；源码/测试可用 `GIT_FLEET_DATA_HOME` 隔离；
+- 服务端每次检查读取同一 ID；格式损坏时会重新生成（否则每次检查都会 422）。
 
 ## 6. 版本与发布
 
@@ -97,3 +97,4 @@ curl 'http://127.0.0.1:8788/api/update-check?current_version=0.2.1'
 - **完整性校验**：`/api/update/check` 返回的 `download.size` / `download.sha256` 由服务端记住（客户端不能自报），下载时流式核对；大小或摘要不一致会删除文件并报错。没有 `sha256` 的包标记为未校验，界面不提供「打开安装包」，只保留浏览器下载。
 - 更新服务返回 `action: open_store` 时不再走应用内下载，界面显示「去商店更新」；`mandatory` 为真时单独提示这是必须安装的安全更新。
 - 下载 60 秒无任何进展会自动中止；面板关闭后重新打开会接上服务端已有的下载状态。
+- 检查请求会带 `current_build`（`major*10000 + minor*100 + patch`，与 macOS 的 `CFBundleVersion` 公式一致）；云端返回 `latest.build_number`。客户端按「版本号优先、同版本再比构建号」判断，因此同版本重打的包也能提示更新。

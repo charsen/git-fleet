@@ -29,3 +29,35 @@ export function isNewerVersion(candidate: string | null | undefined, baseline: s
   if (!candidate) return false;
   return compareVersions(candidate, baseline) === 1;
 }
+
+/**
+ * 构建号：`major * 10000 + minor * 100 + patch`，与 `scripts/build-macos-app.sh`
+ * 写 `CFBundleVersion` 的公式一致。版本无法解析时返回 null。
+ */
+export function buildNumber(version: string): number | null {
+  const parsed = parseVersion(version);
+  if (!parsed) return null;
+  const [major, minor, patch] = parsed;
+  return Math.max(1, major * 10_000 + minor * 100 + patch);
+}
+
+/**
+ * 是否需要提示更新。
+ *
+ * 版本号更高当然要提示；同版本但云端构建号更高（本项目会重打同版本包）也算更新——
+ * 只看版本号会让这类补丁永远发不出去。任一侧构建号未知时退回纯版本比较。
+ */
+export function isNewerRelease(
+  latest: string | null | undefined,
+  latestBuild: number | null | undefined,
+  current: string,
+  currentBuild: number | null | undefined,
+): boolean {
+  if (!latest) return false;
+  const comparison = compareVersions(latest, current);
+  if (comparison === 1) return true;
+  if (comparison !== 0) return false;
+  return typeof latestBuild === 'number'
+    && typeof currentBuild === 'number'
+    && latestBuild > currentBuild;
+}
