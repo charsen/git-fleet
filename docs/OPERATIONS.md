@@ -408,7 +408,7 @@ GIT_FLEET_HOME=~/Library/Application Support/Moo Fleet
 - profile、repositories、操作记录和 `deepseek_token` 使用进程当前工作目录。
 - 会话备份绑定和“只备份在本机”的建议路径使用平台数据目录：macOS 为 `~/Library/Application Support/Moo Fleet`，Windows 为 `%APPDATA%/Moo Fleet`，Linux 为 `$XDG_DATA_HOME/moo-fleet` 或 `~/.local/share/moo-fleet`。
 
-因此日常开发、测试和 UI 验收应始终显式设置临时 `GIT_FLEET_HOME`，避免一部分数据落进源码目录、另一部分落进真实平台目录。
+因此日常开发、测试和 UI 验收应始终显式设置临时 `GIT_FLEET_HOME`，避免一部分数据落进源码目录、另一部分落进真实平台目录。源码模式启动时若未设置，终端会打印一条同样的提醒。
 
 每次保存 YAML 前会在同目录保留 `.bak`。Fleet 创建的数据目录和配置文件分别使用 `0700` 与 `0600` 权限；手工准备目录时也应保持相同边界。
 
