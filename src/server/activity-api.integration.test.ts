@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -198,6 +198,24 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     const afterCache = (await get('?q=' + encodeURIComponent('after cache') + '&refresh=1')).json<ActivityFeedData>();
     expect(afterCache.summary.commits).toBe(1);
     expect(afterCache.events[0]).toMatchObject({ kind: 'commit-group' });
+
+    // 操作日志缓存也要按文件签名失效：追加一条操作后 refresh=1 必须看到它。
+    await appendFile(
+      path.join(operationsDirectory, 'operations-' + new Date().toISOString().slice(0, 10) + '.jsonl'),
+      JSON.stringify(operation({
+        id: 'user-after-cache',
+        repositoryId: 'alpha',
+        repositoryName: 'alpha',
+        type: 'tag',
+        state: 'success',
+        message: '已创建标签 cache-test',
+        startedAt: new Date(Date.now() - 1000).toISOString(),
+        finishedAt: new Date().toISOString(),
+      })) + '\n',
+    );
+    const opsFresh = (await get('?q=' + encodeURIComponent('cache-test') + '&refresh=1')).json<ActivityFeedData>();
+    expect(opsFresh.summary.operations).toBe(1);
+    expect(opsFresh.events[0]).toMatchObject({ kind: 'operation' });
 
     // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
     expect((await get('?refresh=1')).statusCode).toBe(200);

@@ -14,7 +14,7 @@ import { mapWithConcurrency } from '../concurrency.js';
 import { loadRepositories, resolveRepositoryPath } from '../config/store.js';
 import { runGit, runGitText } from '../git/runner.js';
 import { parseBranchDecorations, parseTagDecorations } from '../git/commits.js';
-import { operationLogRetentionDaysValue, readOperationHistorySince } from '../operations/service.js';
+import { operationLogRetentionDaysValue, operationLogSignature, readOperationHistorySince } from '../operations/service.js';
 import {
   buildActivityEvents,
   decodeActivityCursor,
@@ -60,6 +60,13 @@ interface CommitScanCacheEntry {
 }
 
 const commitScanCache = new Map<string, CommitScanCacheEntry>();
+
+/**
+ * 已按动态口径过滤好的操作记录缓存。日志没变就不重复解析几万行 JSON。
+ * 覆盖整段保留期（默认 30 天），各范围请求自己再按窗口起点裁剪。
+ */
+const operationScanCacheTtlMs = 10 * 60_000;
+let operationScanCache: { signature: string; records: OperationRecord[]; savedAt: number } | null = null;
 
 export interface ActivityQuery {
   days: ActivityRangeDays;
@@ -117,6 +124,7 @@ function rememberCache(key: string, base: ActivityBase): void {
 export function clearActivityCache(): void {
   cache.clear();
   commitScanCache.clear();
+  operationScanCache = null;
 }
 
 /** 从 git 的失败信息里取一行能直接给用户看的原因。 */
@@ -339,6 +347,21 @@ export function toOperationEvents(records: OperationRecord[], allowed: Set<strin
   return events;
 }
 
+/** 读取并缓存「值得进动态」的操作记录；按日志签名失效。 */
+async function loadFeedOperations(): Promise<OperationRecord[]> {
+  const signature = await operationLogSignature().catch(() => '');
+  if (signature && operationScanCache
+    && operationScanCache.signature === signature
+    && Date.now() - operationScanCache.savedAt < operationScanCacheTtlMs) {
+    return operationScanCache.records;
+  }
+  const retentionStart = Date.now() - operationLogRetentionDaysValue() * 86_400_000;
+  const records = await readOperationHistorySince(retentionStart, { accept: isFeedOperationCandidate })
+    .catch(() => [] as OperationRecord[]);
+  if (signature) operationScanCache = { signature, records, savedAt: Date.now() };
+  return records;
+}
+
 async function buildBase(options: ActivityQuery, window: ActivityWindow): Promise<ActivityBase> {
   const config = await loadRepositories();
   const scope = options.repositoryScope === null ? null : new Set(options.repositoryScope);
@@ -377,10 +400,14 @@ async function buildBase(options: ActivityQuery, window: ActivityWindow): Promis
   }
 
   const allowedIds = new Set(repositories.map((repository) => repository.id));
-  // 先按动态口径过滤再计入条数：否则自动 Fetch 的日志会把窗口上限吃光。
-  const rawOperations = await readOperationHistorySince(Date.parse(window.startAt), { accept: isFeedOperationCandidate })
-    .catch(() => [] as OperationRecord[]);
-  const operations = groupOperationBatches(toOperationEvents(rawOperations, allowedIds));
+  // 缓存按整个保留期读取，这里再按所选窗口起点裁剪；操作极少，过滤成本可忽略。
+  const rawOperations = await loadFeedOperations();
+  const start = Date.parse(window.startAt);
+  const windowOperations = rawOperations.filter((record) => {
+    const at = Date.parse(record.finishedAt ?? record.startedAt ?? '');
+    return Number.isFinite(at) && at >= start;
+  });
+  const operations = groupOperationBatches(toOperationEvents(windowOperations, allowedIds));
   const events = buildActivityEvents(commits, operations);
   const summary = summarizeActivity(events, commits);
 

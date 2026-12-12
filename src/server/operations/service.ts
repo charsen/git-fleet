@@ -608,6 +608,25 @@ export function operationLogRetentionDaysValue(): number {
   return operationLogRetentionDays;
 }
 
+/**
+ * 操作日志的轻量签名：文件名 + 大小 + mtime。
+ *
+ * 动态页每次重建不必重读几十 MB 日志：签名没变就复用上次筛好的事件。
+ * 任何追加（大小/mtime 变）、新建或清理日志文件都会改变签名。
+ */
+export async function operationLogSignature(): Promise<string> {
+  const files = await operationLogFiles();
+  const parts = await Promise.all(files.map(async (file) => {
+    try {
+      const info = await stat(path.join(operationLogDirectory, file.name));
+      return file.name + ':' + info.size + ':' + info.mtimeMs;
+    } catch {
+      return file.name + ':missing';
+    }
+  }));
+  return parts.join('|');
+}
+
 export interface OperationHistoryRangeOptions {
   /** 最多返回多少条；默认 5000 */
   limit?: number;
