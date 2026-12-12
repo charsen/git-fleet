@@ -210,6 +210,19 @@ import {
 } from './sessions/sync-run.js';
 
 
+/**
+ * 比较路径时用的宽松规范化：目标存在就 realpath，已不存在（失效 Worktree）就
+ * 规范化父目录再拼回文件名——否则 `/tmp` 与 `/private/tmp` 会被当成两个路径。
+ */
+async function canonicalLoosePath(value: string): Promise<string> {
+  try {
+    return await realpath(value);
+  } catch {
+    const parent = await realpath(path.dirname(value)).catch(() => path.resolve(path.dirname(value)));
+    return path.join(parent, path.basename(value));
+  }
+}
+
 async function dashboardPayload(fresh: boolean) {
   const [profile, config, ai] = await Promise.all([loadProfile(), loadRepositories(), aiProviderStatus()]);
   const dashboardScan = await scanDashboardRepositories(config, undefined, { fresh });
@@ -1717,7 +1730,18 @@ export async function buildApp() {
     const input = openWorktreeSchema.parse(request.body);
     const { absolutePath } = await managedRepository(id);
     const branches = await listBranches(absolutePath);
-    const worktree = branches.worktrees.find((tree) => path.resolve(tree.path) === path.resolve(input.path));
+    // 前端可能传 /tmp/... 这类符号链接前缀，而 git worktree list 报的是真实路径；
+    // 先按字面比，再按真实路径比，避免把存在的 Worktree 误报成「已失效」。
+    let worktree = branches.worktrees.find((tree) => path.resolve(tree.path) === path.resolve(input.path));
+    if (!worktree) {
+      const wanted = await canonicalLoosePath(input.path);
+      for (const tree of branches.worktrees) {
+        if (await canonicalLoosePath(tree.path) === wanted) {
+          worktree = tree;
+          break;
+        }
+      }
+    }
     if (!worktree) throw notFoundError('Worktree 不存在或已失效');
     if (worktree.prunable) throw conflictError('该 Worktree 目录已不存在，请先清理失效记录');
     await openRepositoryLocation(input.target, worktree.path);
