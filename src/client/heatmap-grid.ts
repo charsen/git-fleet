@@ -331,10 +331,15 @@ export function moveDailyBarCursor(current: number, key: HeatmapArrowKey, total:
 export function countRepositoriesActiveSince(
   repositories: { lastCommitDate: string | null }[],
   start: string,
+  end?: string,
 ): number {
   if (!start) return 0;
-  // 同格式的 ISO 日期串可以直接比较，不需要建 Date
-  return repositories.filter((repo) => repo.lastCommitDate !== null && repo.lastCommitDate >= start).length;
+  // 同格式的 ISO 日期串可以直接比较，不需要建 Date。
+  // 必须同时卡上下界：热力图的窗口起点是补齐后的周一，自定义区间若从周三开始，
+  // 只卡下界会把周一到周三的提交算进「窗口内活跃仓库」。
+  return repositories.filter((repo) => repo.lastCommitDate !== null
+    && repo.lastCommitDate >= start
+    && (!end || repo.lastCommitDate <= end)).length;
 }
 
 /**

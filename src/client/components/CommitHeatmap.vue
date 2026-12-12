@@ -200,9 +200,11 @@ const windowStart = computed(() => gridWeeks.value[0]?.[0]?.date ?? '');
  * 可看」）；这里的口径是所选时间段。放一起读者必然当成同一个窗口，
  * 所以按窗口重算一遍。
  */
-const activeReposInWindow = computed(() =>
-  countRepositoriesActiveSince(props.data?.byRepo ?? [], windowStart.value),
-);
+const activeReposInWindow = computed(() => {
+  // 优先用服务端回传的真实窗口（自定义区间可能不是整周），网格起点只用于首帧兜底。
+  const start = props.data?.range.start ?? windowStart.value;
+  return countRepositoriesActiveSince(props.data?.byRepo ?? [], start, props.data?.range.end);
+});
 
 /**
  * 色阶上限用**窗口内**峰值，不用全量峰值。

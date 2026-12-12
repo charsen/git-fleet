@@ -210,6 +210,14 @@ describe('countRepositoriesActiveSince', () => {
     expect(countRepositoriesActiveSince(repos, start)).toBe(2);
   });
 
+  it('给了结束日期时，窗口之后的提交不算', () => {
+    const repos = [
+      { lastCommitDate: '2026-10-23' }, // 窗口内
+      { lastCommitDate: '2026-10-24' }, // 结束日之后
+    ];
+    expect(countRepositoriesActiveSince(repos, start, '2026-10-23')).toBe(1);
+  });
+
   it('从没提交过的仓库不算活跃', () => {
     expect(countRepositoriesActiveSince([{ lastCommitDate: null }], start)).toBe(0);
   });
