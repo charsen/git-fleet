@@ -703,11 +703,16 @@ export function startBatch<T>(
   type: BatchOperationType,
   concurrency: number,
   handler: (repository: Pick<RepositoryConfig, 'id' | 'name'>) => Promise<OperationOutput<T>>,
-  options: { background?: boolean } = {},
+  options: { background?: boolean; requestIdentity?: string } = {},
 ): BatchRecord {
   const background = options.background === true;
+  // 仓库集合相同不代表请求相同：merge/push 的 targets、sources 等选择不同，
+  // 合并成一个批次会让第二次选择静默不执行。把选择内容摘要进幂等键。
+  const identity = options.requestIdentity
+    ? `:${createHash('sha256').update(options.requestIdentity).digest('hex').slice(0, 16)}`
+    : '';
   const requestKey = repositories.length > 0
-    ? `${type}:${repositories.map((repository) => repository.id).sort().join(',')}`
+    ? `${type}:${repositories.map((repository) => repository.id).sort().join(',')}${identity}`
     : null;
   if (requestKey) {
     const existing = activeBatchRequests.get(requestKey);

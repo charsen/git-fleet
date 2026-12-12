@@ -106,6 +106,15 @@ it('rejects untracked files, stale ids and disabled capabilities', async () => {
 
     expect((await post({ fileId: '00000000-0000-4000-8000-000000000000', assumed: true })).statusCode).toBe(409);
 
+    // 旧 token 对应的内容已被替换：不能再把新版本标记成 assume-unchanged。
+    await writeFile(path.join(cwd, 'notes.txt'), 'v2\n');
+    const staleNotes = (await listFiles()).find((file) => file.path === 'notes.txt')!;
+    expect(staleNotes).toBeTruthy();
+    await writeFile(path.join(cwd, 'notes.txt'), 'replaced after the list was rendered\n');
+    const staleMark = await post({ fileId: staleNotes.id, assumed: true });
+    expect(staleMark.statusCode).toBe(409);
+    expect(staleMark.json().error).toContain('已变化');
+
     const disabled = await app.inject({
       method: 'PATCH', url: `/api/repositories/${id}/config`, headers, payload: { capabilities: { stage: false } },
     });

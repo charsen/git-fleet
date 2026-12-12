@@ -1098,6 +1098,9 @@ export async function buildApp() {
       // 只推了 4 个」这种账对不上，直接在入队前报错。
       if (!inScope.has(repositoryId)) throw invalidRequestError(`批量分支清单包含范围外的仓库：${repositoryId}`);
     }
+    // 幂等键要带上这次勾选的分支快照与选项：同仓库集合、不同 targets/sources
+    // 的两个请求不能合并成一个批次，否则第二次选择会「看起来已开始」但从不执行。
+    const requestIdentity = JSON.stringify({ modes, targets, mergeTargets, pullTargets, deleteMergedBranches, ffOnly, rebase, stashFirst });
     const batch = startBatch<RepositoryStatus | null>(repositories, type, config.settings.networkConcurrency, async (queuedRepository) => {
       let managed: Awaited<ReturnType<typeof managedRepository>>;
       try {
@@ -1280,7 +1283,7 @@ export async function buildApp() {
         }
         throw error;
       }
-    }, { background });
+    }, { background, requestIdentity });
     reply.status(202);
     return { batch };
   });
@@ -1996,8 +1999,20 @@ export async function buildApp() {
     const { repository, absolutePath } = await managedRepository(id);
     if (!repository.capabilities.stage) throw safetyBlockedError('仓库配置禁止文件修改');
     return withRepositoryLock(repository.id, async () => {
-      const [relativePath] = resolveFileIds(id, [fileId]);
-      if (!relativePath) throw notFoundError('文件不存在');
+      // 标记要按当前清单复核文件快照：10 分钟有效的 token 只代表「当时那个路径」，
+      // 路径内容被替换后再标记，会把用户没见过的新版本藏进 assume-unchanged。
+      // 取消标记的文件已被 status 隐藏，改在「已标记清单」里确认它仍然存在。
+      let relativePath: string;
+      if (assumed) {
+        relativePath = resolveCurrentFileAction(id, fileId, await listRepositoryFiles(id, absolutePath)).path;
+      } else {
+        const [registered] = resolveFileIds(id, [fileId]);
+        const marked = await listMarkedFiles(id, absolutePath);
+        if (!registered || !marked.some((entry) => entry.path === registered)) {
+          throw conflictError('这个文件已不在 assume-unchanged 列表里，请刷新后重试');
+        }
+        relativePath = registered;
+      }
       await setAssumeUnchanged(absolutePath, relativePath, assumed);
       const [files, marked] = await Promise.all([
         listRepositoryFiles(id, absolutePath),

@@ -256,6 +256,23 @@ describe('batch operation queue', () => {
     await waitFor(() => afterCompletion.state === 'completed');
   });
 
+  it('同一仓库集合但选择不同的批次不会互相合并', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const handler = async () => {
+      await gate;
+      return { result: null, message: 'done' as const };
+    };
+    const first = service.startBatch([{ id: 'identity-a', name: 'a' }], 'merge-branches', 1, handler, { requestIdentity: 'source=feature' });
+    const second = service.startBatch([{ id: 'identity-a', name: 'a' }], 'merge-branches', 1, handler, { requestIdentity: 'source=release' });
+
+    expect(second.id).not.toBe(first.id);
+    release();
+    await waitFor(() => first.state === 'completed' && second.state === 'completed');
+  });
+
   it('rejects the same batch from a second service process and reclaims it after exit', async () => {
     let markStarted!: () => void;
     let releaseFirst!: () => void;
