@@ -7729,6 +7729,8 @@ async function checkForUpdates(silent = false): Promise<void> {
     releaseCheck.value = {
       latest: null,
       releaseUrl: releasesUrl,
+      downloadSize: null,
+      downloadSha256: null,
       checkedAt: new Date().toISOString(),
       reason: error instanceof Error ? error.message : '检查更新失败',
     };

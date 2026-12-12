@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isAllowedUpdateUrl, sanitizeUpdateFileName, startUpdateDownload, updateDownloadStatus } from './update-download.js';
+import { isAllowedUpdateUrl, openDownloadedUpdate, sanitizeUpdateFileName, startUpdateDownload, updateDownloadStatus } from './update-download.js';
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -140,6 +141,96 @@ describe('startUpdateDownload', () => {
       expect(saved.equals(payload)).toBe(true);
     } finally {
       server.close();
+      if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
+      else process.env.GIT_FLEET_UPDATE_BASE_URL = prevBase;
+      if (prevHome === undefined) delete process.env.GIT_FLEET_DATA_HOME;
+      else process.env.GIT_FLEET_DATA_HOME = prevHome;
+    }
+  });
+
+  async function servePayload(payload: Buffer): Promise<{ base: string; close: () => Promise<void> }> {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'content-length': String(payload.length) });
+      response.end(payload);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    return { base: `http://127.0.0.1:${port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  }
+
+  async function waitForSettled(): Promise<void> {
+    for (let i = 0; i < 300 && updateDownloadStatus().status === 'downloading'; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  it('摘要与大小都对上才标记 verified', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'mf-update-verify-'));
+    temporary.push(dir);
+    const payload = Buffer.from('verified update package');
+    const sha256 = createHash('sha256').update(payload).digest('hex');
+    const server = await servePayload(payload);
+    const prevBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
+    const prevHome = process.env.GIT_FLEET_DATA_HOME;
+    process.env.GIT_FLEET_UPDATE_BASE_URL = server.base;
+    process.env.GIT_FLEET_DATA_HOME = dir;
+    try {
+      await startUpdateDownload(`${server.base}/Moo-Fleet.dmg`, { size: payload.length, sha256 });
+      await waitForSettled();
+      const current = updateDownloadStatus();
+      expect(current.status).toBe('done');
+      expect(current.verified).toBe(true);
+    } finally {
+      await server.close();
+      if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
+      else process.env.GIT_FLEET_UPDATE_BASE_URL = prevBase;
+      if (prevHome === undefined) delete process.env.GIT_FLEET_DATA_HOME;
+      else process.env.GIT_FLEET_DATA_HOME = prevHome;
+    }
+  });
+
+  it('摘要不一致时删除文件并报错', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'mf-update-badsha-'));
+    temporary.push(dir);
+    const payload = Buffer.from('tampered update package');
+    const server = await servePayload(payload);
+    const prevBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
+    const prevHome = process.env.GIT_FLEET_DATA_HOME;
+    process.env.GIT_FLEET_UPDATE_BASE_URL = server.base;
+    process.env.GIT_FLEET_DATA_HOME = dir;
+    try {
+      await startUpdateDownload(`${server.base}/Moo-Fleet.dmg`, { size: payload.length, sha256: '0'.repeat(64) });
+      await waitForSettled();
+      const current = updateDownloadStatus();
+      expect(current.status).toBe('error');
+      expect(current.error).toContain('SHA-256');
+      expect(current.filePath).toBeNull();
+      await expect(access(path.join(dir, 'updates', 'Moo-Fleet.dmg'))).rejects.toThrow();
+    } finally {
+      await server.close();
+      if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
+      else process.env.GIT_FLEET_UPDATE_BASE_URL = prevBase;
+      if (prevHome === undefined) delete process.env.GIT_FLEET_DATA_HOME;
+      else process.env.GIT_FLEET_DATA_HOME = prevHome;
+    }
+  });
+
+  it('没有校验信息的安装包拒绝打开', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'mf-update-unverified-'));
+    temporary.push(dir);
+    const payload = Buffer.from('unverified package');
+    const server = await servePayload(payload);
+    const prevBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
+    const prevHome = process.env.GIT_FLEET_DATA_HOME;
+    process.env.GIT_FLEET_UPDATE_BASE_URL = server.base;
+    process.env.GIT_FLEET_DATA_HOME = dir;
+    try {
+      await startUpdateDownload(`${server.base}/Moo-Fleet.dmg`);
+      await waitForSettled();
+      expect(updateDownloadStatus().verified).toBe(false);
+      await expect(openDownloadedUpdate(false)).rejects.toThrow('没有通过 SHA-256');
+    } finally {
+      await server.close();
       if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
       else process.env.GIT_FLEET_UPDATE_BASE_URL = prevBase;
       if (prevHome === undefined) delete process.env.GIT_FLEET_DATA_HOME;

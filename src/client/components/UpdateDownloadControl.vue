@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Check, CloudDownload } from 'lucide-vue-next';
 import { api } from '../api';
 import type { UpdateDownloadStatus } from '../../shared/contracts';
@@ -46,13 +46,13 @@ function startPoll(): void {
 
 async function start(): Promise<void> {
   if (!props.url) return;
-  status.value = { status: 'downloading', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null, error: null };
+  status.value = { status: 'downloading', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null, error: null, verified: false };
   try {
     status.value = await api.startUpdateDownload(props.url);
     startPoll();
   } catch (error) {
     status.value = {
-      status: 'error', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null,
+      status: 'error', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null, verified: false,
       error: error instanceof Error ? error.message : '下载更新失败',
     };
   }
@@ -67,8 +67,19 @@ async function open(reveal: boolean): Promise<void> {
   }
 }
 
-watch(() => props.url, () => { stopPoll(); status.value = null; });
+watch(() => props.url, () => { stopPoll(); status.value = null; void resume(); });
+onMounted(() => { void resume(); });
 onBeforeUnmount(stopPoll);
+
+/** 面板会被 v-if 销毁重建：重新挂载时先取服务端状态，别把已完成的下载丢掉。 */
+async function resume(): Promise<void> {
+  try {
+    const current = await api.updateDownloadStatus();
+    if (current.status === 'idle') return;
+    status.value = current;
+    if (current.status === 'downloading') startPoll();
+  } catch { /* 读不到就按 idle 处理 */ }
+}
 </script>
 
 <template>
@@ -82,6 +93,9 @@ onBeforeUnmount(stopPoll);
         <span :style="{ width: `${percent}%` }" />
       </span>
       <span class="update-dl-meta">{{ percent }}% · {{ receivedLabel }}<template v-if="totalLabel"> / {{ totalLabel }}</template></span>
+    </template>
+    <template v-else-if="!status.verified">
+      <span class="update-dl-error" role="alert">已下载，但更新服务没有提供可校验的 SHA-256，不能直接打开；请从浏览器下载。</span>
     </template>
     <template v-else>
       <span class="update-dl-done"><Check :size="14" />已下载 {{ status.fileName }}</span>

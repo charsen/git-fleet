@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkLatestRelease } from './release-feed.js';
+import { artifactExpectation, checkLatestRelease } from './release-feed.js';
 
 const originalBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
 const originalHome = process.env.GIT_FLEET_DATA_HOME;
@@ -121,6 +121,25 @@ describe('checkLatestRelease', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw abort; }));
 
     expect((await checkLatestRelease('0.2.0')).reason).toContain('超时');
+  });
+
+  it('把安装包大小与 SHA-256 带出并记住，供下载后校验', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({
+      ...availablePayload(),
+      download: {
+        url: 'https://cdn.test/moo-fleet-0.2.1.dmg',
+        size: 123456,
+        sha256: 'ab'.repeat(32),
+      },
+    })));
+
+    const result = await checkLatestRelease('0.2.0');
+    expect(result.downloadSize).toBe(123456);
+    expect(result.downloadSha256).toBe('ab'.repeat(32));
+    expect(artifactExpectation('https://cdn.test/moo-fleet-0.2.1.dmg')).toEqual({
+      size: 123456,
+      sha256: 'ab'.repeat(32),
+    });
   });
 
   it('does not expose a version without a download address', async () => {

@@ -28,7 +28,7 @@ interface ApiPayload {
   action?: string;
   reason?: string | null;
   latest?: { version?: string; notes?: string | null } | null;
-  download?: { url?: string } | null;
+  download?: { url?: string; size?: number | string; sha256?: string | null } | null;
   store_url?: string | null;
   error?: { code?: string; message?: string } | null;
 }
@@ -71,7 +71,28 @@ function platform(): string {
 }
 
 function failure(checkedAt: string, reason: string): ReleaseCheckResult {
-  return { latest: null, releaseUrl: releasesUrl, checkedAt, reason };
+  return { latest: null, releaseUrl: releasesUrl, downloadSize: null, downloadSha256: null, checkedAt, reason };
+}
+
+/**
+ * 最近一次检查里「下载地址 → 期望大小/摘要」。
+ *
+ * 下载接口只收到 URL，校验信息必须由服务端自己记住：不能让客户端自报大小/哈希，
+ * 否则校验形同虚设。只保留少量条目，避免长时间运行后无限增长。
+ */
+const artifactExpectations = new Map<string, { size: number | null; sha256: string | null }>();
+
+export function artifactExpectation(url: string): { size: number | null; sha256: string | null } | null {
+  return artifactExpectations.get(url) ?? null;
+}
+
+function rememberArtifactExpectation(url: string, expectation: { size: number | null; sha256: string | null }): void {
+  artifactExpectations.set(url, expectation);
+  while (artifactExpectations.size > 8) {
+    const oldest = artifactExpectations.keys().next().value;
+    if (oldest === undefined) break;
+    artifactExpectations.delete(oldest);
+  }
 }
 
 function reasonText(payload: ApiPayload): string {
@@ -150,6 +171,8 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
     return {
       latest: payload.latest?.version ?? null,
       releaseUrl: releasesUrl,
+      downloadSize: null,
+      downloadSha256: null,
       checkedAt,
       reason: null,
     };
@@ -162,5 +185,20 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
     return failure(checkedAt, '更新服务没有返回版本或下载地址');
   }
 
-  return { latest: version, releaseUrl: downloadUrl, checkedAt, reason: null };
+  const rawSize = Number(payload.download?.size);
+  const downloadSize = Number.isFinite(rawSize) && rawSize > 0 ? rawSize : null;
+  const rawSha = typeof payload.download?.sha256 === 'string' ? payload.download.sha256.trim().toLowerCase() : '';
+  const downloadSha256 = /^[a-f0-9]{64}$/.test(rawSha) ? rawSha : null;
+  if (downloadSize !== null || downloadSha256 !== null) {
+    rememberArtifactExpectation(downloadUrl, { size: downloadSize, sha256: downloadSha256 });
+  }
+
+  return {
+    latest: version,
+    releaseUrl: downloadUrl,
+    downloadSize,
+    downloadSha256,
+    checkedAt,
+    reason: null,
+  };
 }

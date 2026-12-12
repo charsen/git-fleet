@@ -1656,6 +1656,12 @@ export interface ReleaseCheckResult {
   latest: string | null;
   /** 对应的发布页地址，供「下载新版本」直接跳转。 */
   releaseUrl: string | null;
+  /**
+   * 安装包的期望大小与 SHA-256。更新服务返回时用于下载后校验；
+   * 没有时下载结果标记为未校验，并拒绝直接打开。
+   */
+  downloadSize: number | null;
+  downloadSha256: string | null;
   checkedAt: string;
   reason: string | null;
 }
@@ -1679,6 +1685,8 @@ export interface UpdateDownloadStatus {
   fileName: string | null;
   /** 出错原因（仅 error 时有值）。 */
   error: string | null;
+  /** 是否已按更新服务给的 size/SHA-256 校验通过；未校验的安装包不允许直接打开。 */
+  verified: boolean;
 }
 
 /**

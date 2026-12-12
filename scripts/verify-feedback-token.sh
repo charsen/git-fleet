@@ -15,7 +15,8 @@
 #   zsh scripts/verify-feedback-token.sh [版本号]
 #   版本号缺省取 package.json 的 version。
 #
-# 退出码：0 全部带 token；1 有产物缺 token；2 本机读不到 token（无法判断）。
+# 退出码：0 全部带 token；1 有产物缺 token 或缺少预期产物；2 本机读不到 token（无法判断）。
+# 局部构建只想检查现有产物时设 MOO_FLEET_ALLOW_MISSING=1。
 #
 # 注意：token 本身**不会**被打印，只报「找到 / 没找到」。
 set -euo pipefail
@@ -152,6 +153,7 @@ check_exe() { # $1=exe 路径
 }
 
 # 顺序与 SHA256SUMS 一致：先 macOS，再 Linux，最后 Windows。
+MISSING=()
 for artifact in \
   "$RELEASE_DIR/Moo-Fleet-$VERSION-macos-arm64.dmg" \
   "$RELEASE_DIR/Moo-Fleet-$VERSION-macos-x64.dmg" \
@@ -164,7 +166,10 @@ for artifact in \
   "$DESKTOP_DIR/Moo-Fleet-$VERSION-windows-arm64-setup.exe" \
   "$DESKTOP_DIR/Moo-Fleet-$VERSION-windows-arm64.exe" \
 ; do
-  [[ -f "$artifact" ]] || continue
+  if [[ ! -f "$artifact" ]]; then
+    MISSING+=("$artifact")
+    continue
+  fi
   CHECKED=$((CHECKED + 1))
   case "$artifact" in
     *.dmg) check_dmg "$artifact" ;;
@@ -179,6 +184,15 @@ print ""
 if [[ "$CHECKED" -eq 0 ]]; then
   print -u2 "没有找到 $VERSION 的任何产物。先构建，或检查版本号。"
   exit 2
+fi
+if [[ ${#MISSING[@]} -gt 0 ]]; then
+  print -u2 "缺少 ${#MISSING[@]} 件预期产物："
+  for artifact in "${MISSING[@]}"; do print -u2 "  $(basename "$artifact")"; done
+  if [[ "${MOO_FLEET_ALLOW_MISSING:-0}" != "1" ]]; then
+    print -u2 "发版门禁要求全部产物都在；只检查现有产物请设 MOO_FLEET_ALLOW_MISSING=1。"
+    exit 1
+  fi
+  print -u2 "（MOO_FLEET_ALLOW_MISSING=1，继续检查现有产物）"
 fi
 if [[ "$FAILURES" -gt 0 ]]; then
   print -u2 "有 $FAILURES / $CHECKED 件产物不含反馈 Token，不能发。"

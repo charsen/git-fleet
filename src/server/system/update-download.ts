@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -75,7 +76,16 @@ let state: UpdateDownloadStatus = {
   filePath: null,
   fileName: null,
   error: null,
+  verified: false,
 };
+
+/** 一段数据都没收到就中止的阈值；有进展会重置。 */
+const idleTimeoutMs = 60_000;
+
+export interface ExpectedArtifact {
+  size: number | null;
+  sha256: string | null;
+}
 let controller: AbortController | null = null;
 
 function snapshot(): UpdateDownloadStatus {
@@ -86,8 +96,19 @@ export function updateDownloadStatus(): UpdateDownloadStatus {
   return snapshot();
 }
 
-async function runDownload(url: string, destination: string, signal: AbortSignal): Promise<void> {
+async function runDownload(
+  url: string,
+  destination: string,
+  signal: AbortSignal,
+  expected: ExpectedArtifact | null,
+  abort: () => void,
+): Promise<void> {
   let temporary = `${destination}.part`;
+  let idleTimer: NodeJS.Timeout | undefined;
+  const armIdleTimer = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(abort, idleTimeoutMs);
+  };
   try {
     const response = await fetch(url, {
       signal,
@@ -105,10 +126,24 @@ async function runDownload(url: string, destination: string, signal: AbortSignal
     const length = Number(response.headers.get('content-length'));
     state.totalBytes = Number.isFinite(length) && length > 0 ? length : null;
     const source = Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream);
+    const hash = createHash('sha256');
+    armIdleTimer();
     source.on('data', (chunk: Buffer) => {
       state.receivedBytes += chunk.length;
+      hash.update(chunk);
+      armIdleTimer();
     });
     await pipeline(source, createWriteStream(temporary, { mode: 0o600 }));
+    clearTimeout(idleTimer);
+    // 完整但内容错误的包同样危险（错上传/被替换/200 HTML），必须按服务端给的
+    // size + SHA-256 校验；少一个字节或摘要不一致都删掉，不交给系统打开。
+    const digest = hash.digest('hex');
+    if (expected?.size !== null && expected?.size !== undefined && state.receivedBytes !== expected.size) {
+      throw new Error(`安装包大小不一致（期望 ${expected.size} 字节，实际 ${state.receivedBytes} 字节），已删除`);
+    }
+    if (expected?.sha256 && digest !== expected.sha256) {
+      throw new Error('安装包 SHA-256 校验失败，已删除下载文件');
+    }
     await rm(finalDestination, { force: true }).catch(() => undefined);
     await rename(temporary, finalDestination);
     state = {
@@ -116,13 +151,16 @@ async function runDownload(url: string, destination: string, signal: AbortSignal
       status: 'done',
       filePath: finalDestination,
       totalBytes: state.totalBytes ?? state.receivedBytes,
+      verified: Boolean(expected?.sha256),
     };
   } catch (error) {
+    clearTimeout(idleTimer);
     await rm(temporary, { force: true }).catch(() => undefined);
+    const aborted = error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
     state = {
       ...state,
       status: 'error',
-      error: error instanceof Error ? error.message : '下载失败',
+      error: aborted ? '下载超时或已取消，请重试' : error instanceof Error ? error.message : '下载失败',
     };
   } finally {
     controller = null;
@@ -130,7 +168,10 @@ async function runDownload(url: string, destination: string, signal: AbortSignal
 }
 
 /** 开始下载；同一时间只允许一个。返回起始状态（后续靠轮询）。 */
-export async function startUpdateDownload(rawUrl: string): Promise<UpdateDownloadStatus> {
+export async function startUpdateDownload(
+  rawUrl: string,
+  expected: ExpectedArtifact | null = null,
+): Promise<UpdateDownloadStatus> {
   if (state.status === 'downloading') throw conflictError('已有更新正在下载，请稍候');
   if (!isAllowedUpdateUrl(rawUrl)) throw invalidRequestError('更新下载地址不被允许');
   const url = new URL(rawUrl);
@@ -145,16 +186,24 @@ export async function startUpdateDownload(rawUrl: string): Promise<UpdateDownloa
     filePath: null,
     fileName,
     error: null,
+    verified: false,
   };
   controller = new AbortController();
-  void runDownload(url.toString(), destination, controller.signal);
+  const signal = controller.signal;
+  void runDownload(url.toString(), destination, signal, expected, () => controller?.abort());
   return snapshot();
 }
 
 /** 打开/定位已下载的安装包（交给系统默认程序）。 */
 export async function openDownloadedUpdate(reveal: boolean): Promise<void> {
   if (state.status !== 'done' || !state.filePath) throw conflictError('还没有下载完成的更新');
+  if (!state.verified) {
+    throw conflictError('这个安装包没有通过 SHA-256 校验，已阻止打开；请重新检查更新并下载');
+  }
   const target = state.filePath;
+  await stat(target).catch(() => {
+    throw conflictError('安装包已不在磁盘上，请重新下载');
+  });
   const platform = process.platform;
   let command: string;
   let args: string[];
@@ -171,9 +220,12 @@ export async function openDownloadedUpdate(reveal: boolean): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, { detached: true, shell: false, stdio: 'ignore' });
     child.once('error', reject);
-    child.once('spawn', () => {
+    child.once('exit', (code) => {
       child.unref();
-      resolve();
+      // Windows 的 explorer.exe 即使成功也常返回 1，不能按退出码判失败；
+      // macOS/Linux 的 open/xdg-open 非零就是真的没打开（文件被清理、无处理器等）。
+      if (platform === 'win32' || code === 0) resolve();
+      else reject(new Error(`无法打开安装包（系统命令退出码 ${code ?? '未知'}）`));
     });
   });
 }

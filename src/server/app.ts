@@ -196,7 +196,7 @@ import { openRepositoryLocation } from './system/open.js';
 import { selectDirectory } from './system/directory-picker.js';
 import { readSystemClipboard } from './system/clipboard.js';
 import { movePathToTrash, movePathsToTrash, trashCopyOfFile } from './system/trash.js';
-import { checkLatestRelease } from './system/release-feed.js';
+import { artifactExpectation, checkLatestRelease } from './system/release-feed.js';
 import { openDownloadedUpdate, startUpdateDownload, updateDownloadStatus } from './system/update-download.js';
 import { listFeedback, replyFeedback, submitFeedback } from './system/feedback-feed.js';
 import { backupStatus, initializeBackup, listBackupCandidates, withBackupLock } from './sessions/backup-repo.js';
@@ -499,7 +499,8 @@ export async function buildApp() {
   // 应用内下载更新：服务端流式下载到本地并报告进度（见 system/update-download.ts）。
   app.post('/api/update/download', async (request) => {
     const { url } = updateDownloadRequestSchema.parse(request.body ?? {});
-    return startUpdateDownload(url);
+    // 校验信息只能来自服务端最近一次 check 的响应，不能让客户端自报。
+    return startUpdateDownload(url, artifactExpectation(url));
   });
   app.get('/api/update/download/status', async () => updateDownloadStatus());
   app.post('/api/update/download/open', async (request) => {
