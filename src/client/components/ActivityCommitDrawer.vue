@@ -262,6 +262,9 @@ async function copyHash(): Promise<void> {
   border-radius: var(--radius-md);
   background: var(--color-reading);
   overflow: hidden;
+  /* 外层是 flex 列：默认 flex-shrink:1 会把每个文件块压扁，补丁只剩四行头，
+     滚动交给 .commit-drawer-body。 */
+  flex: none;
 }
 
 /*

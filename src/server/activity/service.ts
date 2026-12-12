@@ -85,9 +85,23 @@ interface OperationFileCacheEntry {
   size: number;
   mtimeMs: number;
   ino: number;
+  /**
+   * 前 64 KB 的 sha1。
+   *
+   * 光比大小/ino 不够：操作日志会被**整份重写**（验收夹具按时间排序后覆盖写、
+   * 手工修日志也一样），重写后 inode 不变、还可能变大——只按「变大了就增量读」
+   * 会把新内容当成尾巴，前半段永远读不到（症状是批量卡整批消失）。
+   */
+  prefix: string;
   /** 已消费到的字节偏移（总在完整行之后） */
   offset: number;
   records: OperationRecord[];
+}
+
+const operationPrefixBytes = 64 * 1024;
+
+function logPrefixHash(buffer: Buffer): string {
+  return createHash('sha1').update(buffer.subarray(0, operationPrefixBytes)).digest('hex');
 }
 
 const operationFileCache = new Map<string, OperationFileCacheEntry>();
@@ -592,6 +606,8 @@ async function hydrateOperationFileCache(): Promise<void> {
         size: entry.size,
         mtimeMs: Number(entry.mtimeMs) || 0,
         ino: Number(entry.ino) || 0,
+        // 老缓存没有 prefix：给一个不可能匹配的值，逼它整段重读一次
+        prefix: typeof entry.prefix === 'string' ? entry.prefix : 'stale',
         offset: Math.max(0, entry.offset),
         records: entry.records.filter(isCachedOperation).slice(-feedOperationLimit),
       });
@@ -663,8 +679,10 @@ async function loadFeedOperations(): Promise<OperationRecord[]> {
     if (cached && cached.ino === snapshot.ino && cached.size === snapshot.size && cached.mtimeMs === snapshot.mtimeMs) continue;
     const buffer = await readFile(snapshot.path).catch(() => null);
     if (!buffer) continue;
-    // 文件只在末尾追加：从上次消费的位置读尾巴，不碰已经解析过的内容。
-    if (cached && cached.ino === snapshot.ino && snapshot.size > cached.size) {
+    // 文件只在末尾追加、且前缀没被改写：从上次消费的位置读尾巴。
+    // 前缀对不上说明整份被重写过（排序后覆盖写），必须重读。
+    if (cached && cached.ino === snapshot.ino && snapshot.size > cached.size
+      && cached.prefix === logPrefixHash(buffer)) {
       const parsed = parseOperationChunk(buffer.subarray(cached.offset).toString('utf8'));
       if (parsed.records.length > 0) {
         cached.records.push(...parsed.records);
@@ -684,6 +702,7 @@ async function loadFeedOperations(): Promise<OperationRecord[]> {
       size: snapshot.size,
       mtimeMs: snapshot.mtimeMs,
       ino: snapshot.ino,
+      prefix: logPrefixHash(buffer),
       offset: parsed.consumed,
       records: parsed.records,
     });

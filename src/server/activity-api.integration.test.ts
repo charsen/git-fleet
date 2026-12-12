@@ -226,6 +226,26 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     const hydrated = (await get('?q=' + encodeURIComponent('cache-test') + '&refresh=1')).json<ActivityFeedData>();
     expect(hydrated.summary.operations).toBe(1);
 
+    // 整份重写不能被当成追加：日志按时间排序后覆盖写会让「变大」但前缀已变，
+    // 只读尾巴就会把前半段新记录丢掉（验收夹具里正是这种写法）。
+    const opsFile = path.join(operationsDirectory, 'operations-' + new Date().toISOString().slice(0, 10) + '.jsonl');
+    const opsText = await readFile(opsFile, 'utf8');
+    await writeFile(
+      opsFile,
+      JSON.stringify(operation({
+        id: 'user-prepended',
+        repositoryId: 'alpha',
+        repositoryName: 'alpha',
+        type: 'push',
+        state: 'success',
+        message: '已推送 prepend-test',
+        startedAt: hoursAgo(6).toISOString(),
+        finishedAt: hoursAgo(6).toISOString(),
+      })) + '\n' + opsText,
+    );
+    const rewritten = (await get('?q=' + encodeURIComponent('prepend-test') + '&refresh=1')).json<ActivityFeedData>();
+    expect(rewritten.summary.operations).toBe(1);
+
     // 引用指纹必须覆盖 tag：新建 tag 后 refresh=1 要立刻看到装饰，不能吃旧缓存。
     await execute('git', ['-C', alpha, 'tag', 'v-cache-probe']);
     const tagged = (await get('?q=' + encodeURIComponent('v-cache-probe') + '&refresh=1')).json<ActivityFeedData>();
