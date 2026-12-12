@@ -712,7 +712,10 @@ export async function commitStaged(cwd: string, message: string, fingerprint: st
 
 export function hasSensitivePath(files: string[]): boolean {
   return files.some((file) => {
-    const baseName = file.split('/').at(-1) ?? file;
+    const segments = file.split('/');
+    const baseName = segments.at(-1) ?? file;
+    // 目录名本身是 secrets/credentials 时，里面通常全是密钥文件。
+    if (segments.slice(0, -1).some((segment) => /^(secrets?|credentials?)$/i.test(segment))) return true;
     // .env 系列：.env / .env.local / prod.env；.envrc 单列。
     if (/(^|\.)env(\..*)?$/i.test(baseName) || /^\.envrc$/i.test(baseName)) return true;
     if (/^(id_(rsa|dsa|ecdsa|ed25519)|known_hosts|\.netrc|\.npmrc|\.pypirc|kubeconfig|deepseek_token)$/i.test(baseName)) return true;

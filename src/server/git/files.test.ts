@@ -690,7 +690,8 @@ describe('AI redaction and sensitive paths', () => {
 
   it('敏感路径覆盖变体、重命名两端与常见密钥文件', () => {
     for (const path of ['.env', 'prod.env', '.env.local', 'secrets.yaml', 'secrets.json', 'id_ecdsa',
-      'service-account.json', 'kubeconfig', '.netrc', 'apple.p8', '密码.env', 'deploy/private.pem']) {
+      'service-account.json', 'kubeconfig', '.netrc', 'apple.p8', '密码.env', 'deploy/private.pem',
+      'config/secrets/prod.yaml']) {
       expect(hasSensitivePath([path]), path).toBe(true);
     }
     expect(hasSensitivePath(['src/app.ts', 'README.md'])).toBe(false);
