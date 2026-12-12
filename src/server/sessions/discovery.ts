@@ -103,9 +103,20 @@ export function normalizeRemoteUrl(remote: string): string {
   }
 }
 
-/** Claude currently encodes an absolute path by replacing `/` with `-`. */
+/**
+ * Claude Code 的 project slug：**每个非字母数字字符都换成一个 `-`**
+ * （`path.replace(/[^a-zA-Z0-9]/g, '-')`），包括 `/`、`\`、`:`、`.`、`_`、
+ * 空格、连字符本身和非 ASCII。只替换 `/` 会让带点/下划线的项目永远匹配不上
+ * 真实目录；Windows 的盘符冒号还会产生非法路径段。
+ *
+ * 纯函数版本不 resolve，便于直接验证 Windows 形式（`C:\\Users\\John_doe`）。
+ */
+export function encodeClaudeProjectPathValue(projectPath: string): string {
+  return projectPath.replace(/[^A-Za-z0-9]/g, '-');
+}
+
 export function encodeClaudeProjectPath(projectPath: string): string {
-  return path.resolve(projectPath).replaceAll('/', '-');
+  return encodeClaudeProjectPathValue(path.resolve(projectPath));
 }
 
 /**
@@ -115,6 +126,12 @@ export function encodeClaudeProjectPath(projectPath: string): string {
  * this best-effort fallback when no registration is available.
  */
 export function decodeClaudeProjectPath(directoryName: string): string | null {
+  // Windows：盘符后的冒号与反斜杠都被换成 '-'，形如 `C--Users-John`。
+  // 与 POSIX 一样是有损的，只在没有注册项目可匹配时作兜底。
+  const drive = /^([A-Za-z])--(.*)$/.exec(directoryName);
+  if (drive) {
+    return `${drive[1]}:\\${drive[2]!.replaceAll('-', '\\')}`;
+  }
   if (!directoryName.startsWith('-')) return null;
   const decoded = directoryName.replaceAll('-', '/');
   return decoded.startsWith('/') ? path.normalize(decoded) : path.resolve('/', decoded);
@@ -126,17 +143,63 @@ export function decodeClaudeProjectPath(directoryName: string): string | null {
  * 所以沿着真实目录走一遍：每一层取「存在的最长那一段」，走不通就认为解不出来，
  * 宁可显示「未识别项目」，也不要给出一个不存在的路径（会让复制出来的 cd 命令失败）。
  */
+/**
+ * slug 是不可逆的：每个非字母数字都变成了 '-'，而且编码不挤压连续分隔符。
+ * 所以「候选段」存在 '-' 时还要把其中一部分猜回 '_' / '.'（真实路径里最常见的
+ * 两种可打印字符）；超过 6 个连字符时只试「原样 / 全下划线 / 全点」三种，避免
+ * 组合爆炸。只在未注册项目的兜底路径上跑，代价可以接受。
+ */
+function hyphenVariants(text: string): string[] {
+  const positions = [...text.matchAll(/-/g)].map((match) => match.index!);
+  if (positions.length === 0) return [text];
+  if (positions.length > 6) {
+    return [text, text.replaceAll('-', '_'), text.replaceAll('-', '.')];
+  }
+  let variants = [text];
+  for (const position of positions) {
+    const next: string[] = [];
+    for (const variant of variants) {
+      next.push(variant);
+      next.push(variant.slice(0, position) + '_' + variant.slice(position + 1));
+      next.push(variant.slice(0, position) + '.' + variant.slice(position + 1));
+    }
+    variants = next;
+  }
+  return variants;
+}
+
+async function firstExistingDirectory(candidates: string[]): Promise<string | null> {
+  for (const candidate of candidates) {
+    if (await directoryExists(candidate)) return candidate;
+  }
+  return null;
+}
+
 async function resolveClaudeProjectPath(directoryName: string): Promise<string | null> {
-  if (!directoryName.startsWith('-')) return null;
-  const segments = directoryName.slice(1).split('-');
-  let current = '/';
+  const drive = /^([A-Za-z])--(.+)$/.exec(directoryName);
+  let segments: string[];
+  let current: string;
+  if (drive) {
+    // 盘符路径只在本机是 Windows 时才有意义；POSIX 上不存在 C:\。
+    if (process.platform !== 'win32') return null;
+    current = `${drive[1]}:\\`;
+    segments = drive[2]!.split('-');
+  } else if (directoryName.startsWith('-')) {
+    current = '/';
+    segments = directoryName.slice(1).split('-');
+  } else {
+    return null;
+  }
   let index = 0;
   while (index < segments.length) {
     let matched = 0;
     for (let take = segments.length - index; take >= 1; take -= 1) {
-      const candidate = path.join(current, segments.slice(index, index + take).join('-'));
-      if (await directoryExists(candidate)) {
-        current = candidate;
+      const joined = segments.slice(index, index + take).join('-');
+      const variants = hyphenVariants(joined).map((variant) => path.join(current, variant));
+      // 空段（连续分隔符）原样保留，但 path.join 会把它折叠掉，靠后面的 take 补回来。
+      const found = await firstExistingDirectory(variants);
+      if (found) {
+        current = found;
         matched = take;
         break;
       }

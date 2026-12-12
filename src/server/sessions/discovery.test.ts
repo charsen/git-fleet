@@ -12,6 +12,7 @@ import {
   decodeClaudeProjectPath,
   discoverSessions,
   encodeClaudeProjectPath,
+  encodeClaudeProjectPathValue,
   normalizeRemoteUrl,
 } from './discovery.js';
 
@@ -66,6 +67,11 @@ describe('session remote and Claude path identity', () => {
     expect(encodeClaudeProjectPath('/synthetic/project-with-hyphen')).toBe('-synthetic-project-with-hyphen');
     expect(decodeClaudeProjectPath('-synthetic-project')).toBe('/synthetic/project');
     expect(decodeClaudeProjectPath('relative-project')).toBeNull();
+    // Claude 的 slug 规则是「所有非字母数字都变 -」，包括点、下划线和盘符冒号；
+    // 只替换 '/' 会让带这些字符的项目永远匹配不上真实目录。
+    expect(encodeClaudeProjectPath('/synthetic/my_project.v2')).toBe('-synthetic-my-project-v2');
+    expect(encodeClaudeProjectPathValue('C:\\Users\\John_doe\\my.project')).toBe('C--Users-John-doe-my-project');
+    expect(decodeClaudeProjectPath('C--Users-John-doe')).toBe('C:\\Users\\John\\doe');
   });
 });
 
