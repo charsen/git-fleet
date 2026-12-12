@@ -16,6 +16,32 @@ function apiKeyLooksValid(key: string): boolean {
   return /^\S+$/.test(key);
 }
 
+/** AI 响应只该有几 KB；异常或恶意兼容端点不能把整段流读进内存。 */
+const maxAiResponseBytes = 2 * 1024 * 1024;
+
+async function readJsonCapped(response: Response, maxBytes: number): Promise<unknown> {
+  if (!response.body) throw new AiRequestError('AI 返回内容无法读取');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new AiRequestError('AI 返回内容过大');
+    }
+    chunks.push(value);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new AiRequestError('AI 返回内容不是合法 JSON');
+  }
+}
+
 const aiResponseSchema = z.object({
   type: z.string().trim().min(1).max(20),
   scope: z
@@ -219,6 +245,7 @@ export async function suggestCommit(
     `Stat:\n${preview.stat}`,
     `Recent commit subjects:\n${clean(recentSubjects)}`,
     `Staged diff:\n${diffInput}`,
+    ...(preview.truncated ? ['[diff truncated by Moo Fleet; never describe changes that are not shown here]'] : []),
     `---END REPOSITORY DATA ${boundary}---`,
     '',
     'Return JSON only: {"type":"feat|fix|docs|style|refactor|test|chore","scope":"optional","subject":"complete commit subject including type","body":["line"],"summary":"change summary"}',
@@ -260,7 +287,9 @@ export async function suggestCommit(
       signal: AbortSignal.timeout(timeoutSeconds * 1_000),
     });
     if (!response.ok) throw new AiRequestError(`AI 请求失败（HTTP ${response.status}）`);
-    const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const payload = (await readJsonCapped(response, maxAiResponseBytes)) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
     const content = payload.choices?.[0]?.message?.content;
     if (!content) throw new Error('AI 未返回 Commit 建议');
     const parsed = aiResponseSchema.parse(extractJson(content));

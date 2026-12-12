@@ -98,6 +98,31 @@ describe('AI commit provider', () => {
     expect(suggestion.message).toBe('docs: 更新项目说明\n\n补充本地工具说明');
   });
 
+  it('diff 被截断时在 prompt 里明确告诉模型不要描述未展示的内容', async () => {
+    vi.stubEnv('GIT_FLEET_AI_ENABLED', 'true');
+    vi.stubEnv('GIT_FLEET_AI_API_KEY', 'test-key');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ type: 'docs', scope: null, subject: 'docs: 说明', body: [], summary: '说明' }) } }],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await suggestCommit(process.cwd(), repository, { ...preview, truncated: true }, 'zh-CN');
+
+    const request = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as { messages: Array<{ role: string; content: string }> };
+    const user = request.messages.find((message) => message.role === 'user')?.content ?? '';
+    expect(user).toContain('diff truncated by Moo Fleet');
+  });
+
+  it('AI 返回体超过上限时回退本地，不把整段读进内存', async () => {
+    vi.stubEnv('GIT_FLEET_AI_ENABLED', 'true');
+    vi.stubEnv('GIT_FLEET_AI_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('x'.repeat(2 * 1024 * 1024 + 32), { status: 200 })));
+
+    const suggestion = await suggestCommit(process.cwd(), repository, preview, 'zh-CN');
+    expect(suggestion.source).toBe('local');
+    expect(suggestion.summary).toContain('过大');
+  });
+
   it('never calls AI when a staged path looks sensitive', async () => {
     vi.stubEnv('GIT_FLEET_AI_ENABLED', 'true');
     vi.stubEnv('GIT_FLEET_AI_API_KEY', 'test-key');

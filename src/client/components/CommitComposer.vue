@@ -94,6 +94,9 @@ defineExpose({ focus: () => titleInput.value?.focus({ preventScroll: true }) });
     <div class="workspace-composer-hint-slot" aria-live="polite">
       <p v-if="blocker" class="workspace-composer-hint">{{ blocker }}</p>
       <p v-else-if="loading" class="workspace-composer-hint" role="status"><LoaderCircle :size="12" class="spinning" />正在核对提交内容…</p>
+      <p v-else-if="stagedCount && preview?.truncated" class="workspace-composer-hint" role="status" title="staged diff 超过上限，AI 只看到前一部分">
+        <ShieldCheck :size="12" />变更过大，AI 只看到部分 diff，请核对文案是否遗漏文件
+      </p>
       <p v-else-if="stagedCount" class="workspace-composer-hint" :title="policy?.detail"><ShieldCheck :size="12" />{{ policy?.label ?? '文案草稿保留在当前窗口' }}</p>
     </div>
     <button type="button" class="primary-button workspace-composer-submit" :disabled="!canSubmit" @click="emit('submit')">
