@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAllowedUpdateUrl, openDownloadedUpdate, sanitizeUpdateFileName, startUpdateDownload, updateDownloadStatus } from './update-download.js';
 
 const temporary: string[] = [];
@@ -206,6 +206,54 @@ describe('startUpdateDownload', () => {
       expect(current.error).toContain('SHA-256');
       expect(current.filePath).toBeNull();
       await expect(access(path.join(dir, 'updates', 'Moo-Fleet.dmg'))).rejects.toThrow();
+    } finally {
+      await server.close();
+      if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
+      else process.env.GIT_FLEET_UPDATE_BASE_URL = prevBase;
+      if (prevHome === undefined) delete process.env.GIT_FLEET_DATA_HOME;
+      else process.env.GIT_FLEET_DATA_HOME = prevHome;
+    }
+  });
+
+  it('网络错误用中文提示，不把 fetch failed 直接抛给界面', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'mf-update-network-'));
+    temporary.push(dir);
+    const prevBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
+    const prevHome = process.env.GIT_FLEET_DATA_HOME;
+    process.env.GIT_FLEET_UPDATE_BASE_URL = 'http://127.0.0.1:9';
+    process.env.GIT_FLEET_DATA_HOME = dir;
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+    try {
+      await startUpdateDownload('http://127.0.0.1:9/Moo-Fleet.dmg');
+      await waitForSettled();
+      expect(updateDownloadStatus().status).toBe('error');
+      expect(updateDownloadStatus().error).toContain('无法连接下载服务器');
+    } finally {
+      vi.unstubAllGlobals();
+      if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
+      else process.env.GIT_FLEET_UPDATE_BASE_URL = prevBase;
+      if (prevHome === undefined) delete process.env.GIT_FLEET_DATA_HOME;
+      else process.env.GIT_FLEET_DATA_HOME = prevHome;
+    }
+  });
+
+  it('已校验的安装包被删除后，打开会明确报错', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'mf-update-missing-'));
+    temporary.push(dir);
+    const payload = Buffer.from('missing later package');
+    const sha256 = createHash('sha256').update(payload).digest('hex');
+    const server = await servePayload(payload);
+    const prevBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
+    const prevHome = process.env.GIT_FLEET_DATA_HOME;
+    process.env.GIT_FLEET_UPDATE_BASE_URL = server.base;
+    process.env.GIT_FLEET_DATA_HOME = dir;
+    try {
+      await startUpdateDownload(`${server.base}/Moo-Fleet.dmg`, { size: payload.length, sha256 });
+      await waitForSettled();
+      const current = updateDownloadStatus();
+      expect(current.verified).toBe(true);
+      await rm(current.filePath!, { force: true });
+      await expect(openDownloadedUpdate(false)).rejects.toThrow('不在磁盘上');
     } finally {
       await server.close();
       if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;

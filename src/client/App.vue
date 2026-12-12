@@ -7729,6 +7729,9 @@ async function checkForUpdates(silent = false): Promise<void> {
     releaseCheck.value = {
       latest: null,
       releaseUrl: releasesUrl,
+      action: null,
+      storeUrl: null,
+      mandatory: false,
       downloadSize: null,
       downloadSha256: null,
       checkedAt: new Date().toISOString(),
@@ -7922,8 +7925,12 @@ onBeforeUnmount(() => {
             <p v-if="releaseCheck?.reason" class="update-panel-note update-panel-note--error"><AlertTriangle :size="14" aria-hidden="true" />{{ releaseCheck.reason }}</p>
             <p v-else-if="updateAvailable" class="update-panel-note update-panel-note--new"><BadgeCheck :size="14" aria-hidden="true" />发现新版本 <code>v{{ releaseCheck?.latest }}</code></p>
             <p v-else class="update-panel-note"><Check :size="14" aria-hidden="true" />已是最新版本</p>
+            <p v-if="updateAvailable && releaseCheck?.mandatory" class="update-panel-note update-panel-note--error">
+              <AlertTriangle :size="14" aria-hidden="true" />这是必须安装的安全更新，请尽快升级。
+            </p>
             <div class="update-panel-actions">
-              <UpdateDownloadControl v-if="updateAvailable" :url="releaseCheck?.releaseUrl ?? null" />
+              <a v-if="updateAvailable && releaseCheck?.storeUrl" class="compact-button" :href="releaseCheck.storeUrl" target="_blank" rel="noreferrer"><CloudDownload :size="14" />去商店更新</a>
+              <UpdateDownloadControl v-else-if="updateAvailable" :url="releaseCheck?.releaseUrl ?? null" />
               <a class="compact-button" :href="releasesUrl" target="_blank" rel="noreferrer"><Github :size="14" />发布记录</a>
             </div>
           </div>

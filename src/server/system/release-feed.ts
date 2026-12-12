@@ -53,7 +53,9 @@ export async function installId(): Promise<string> {
 
   try {
     const existing = (await readFile(file, 'utf8')).trim();
-    if (existing) return existing;
+    // 只接受服务端格式的 ID。损坏/手改的旧值会让每次检查都 422，
+    // 换一个临时 ID 也救不回来——直接重新生成。
+    if (/^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$/.test(existing)) return existing;
   } catch {
     // 首次运行或文件被清理：下面生成。
   }
@@ -71,7 +73,17 @@ function platform(): string {
 }
 
 function failure(checkedAt: string, reason: string): ReleaseCheckResult {
-  return { latest: null, releaseUrl: releasesUrl, downloadSize: null, downloadSha256: null, checkedAt, reason };
+  return {
+    latest: null,
+    releaseUrl: releasesUrl,
+    action: null,
+    storeUrl: null,
+    mandatory: false,
+    downloadSize: null,
+    downloadSha256: null,
+    checkedAt,
+    reason,
+  };
 }
 
 /**
@@ -171,6 +183,9 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
     return {
       latest: payload.latest?.version ?? null,
       releaseUrl: releasesUrl,
+      action: null,
+      storeUrl: null,
+      mandatory: false,
       downloadSize: null,
       downloadSha256: null,
       checkedAt,
@@ -179,8 +194,28 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
   }
 
   const version = payload.latest?.version;
-  const downloadUrl = payload.action === 'open_store' ? payload.store_url : payload.download?.url;
+  const mandatory = payload.mandatory === true;
 
+  // 商店分发版不能应用内下载：保留 action，把链接交给界面显示「去商店更新」，
+  // 不要把它当安装包地址塞给下载控件（主机白名单会拒、下载到的会是网页）。
+  if (payload.action === 'open_store') {
+    if (!version || !payload.store_url) {
+      return failure(checkedAt, '更新服务没有返回版本或商店地址');
+    }
+    return {
+      latest: version,
+      releaseUrl: releasesUrl,
+      action: 'open_store',
+      storeUrl: payload.store_url,
+      mandatory,
+      downloadSize: null,
+      downloadSha256: null,
+      checkedAt,
+      reason: null,
+    };
+  }
+
+  const downloadUrl = payload.download?.url;
   if (!version || !downloadUrl) {
     return failure(checkedAt, '更新服务没有返回版本或下载地址');
   }
@@ -196,6 +231,9 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
   return {
     latest: version,
     releaseUrl: downloadUrl,
+    action: 'download',
+    storeUrl: null,
+    mandatory,
     downloadSize,
     downloadSha256,
     checkedAt,

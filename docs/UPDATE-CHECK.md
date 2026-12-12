@@ -94,3 +94,6 @@ curl 'http://127.0.0.1:8788/api/update-check?current_version=0.2.1'
 - **发起地址白名单**：只允许 https 且主机是 `c.mooeen.com` / `github.com` / `objects.githubusercontent.com` / `release-assets.githubusercontent.com` / `api.github.com`；显式配置 `GIT_FLEET_UPDATE_BASE_URL` 时额外放行该主机与协议（用于本地/自建更新服务）。初始请求拒绝默认域的 http 与未知主机；下载器会跟随 HTTP 重定向。
 - 调用方使用 Cloud 返回的固定 `download.url`，由服务端跟随七牛跳转。最终响应 URL 有扩展名时，清理后用其文件名落盘，保留 `.dmg` / `.exe` 等格式；若最终路径是不带扩展名的不透明 ID，则沿用初始文件名。签名查询参数不进入文件名，不保存七牛临时签名 URL 作为更新入口。
 - 范围：只做「下载 + 打开安装器」，**不静默替换正在运行的应用**；换装仍由用户点系统安装器完成（误自替换风险太大）。浏览器打开仍作为兜底入口保留。
+- **完整性校验**：`/api/update/check` 返回的 `download.size` / `download.sha256` 由服务端记住（客户端不能自报），下载时流式核对；大小或摘要不一致会删除文件并报错。没有 `sha256` 的包标记为未校验，界面不提供「打开安装包」，只保留浏览器下载。
+- 更新服务返回 `action: open_store` 时不再走应用内下载，界面显示「去商店更新」；`mandatory` 为真时单独提示这是必须安装的安全更新。
+- 下载 60 秒无任何进展会自动中止；面板关闭后重新打开会接上服务端已有的下载状态。

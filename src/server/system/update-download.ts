@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -116,6 +116,13 @@ async function runDownload(
       headers: { 'user-agent': 'moo-fleet-updater' },
     });
     if (!response.ok || !response.body) throw new Error(`下载失败：HTTP ${response.status}`);
+    // 第一跳已经校验过 https + 白名单，但 redirect:'follow' 的最终地址不再经过
+    // 白名单；至少确认它没有降级成明文 http（内容本身另有 SHA-256 校验）。
+    const finalUrl = new URL(response.url || url);
+    const custom = customUpdateBase();
+    const safeProtocol = finalUrl.protocol === 'https:'
+      || (custom?.protocol === finalUrl.protocol && finalUrl.hostname.toLowerCase() === custom.host);
+    if (!safeProtocol) throw new Error('更新下载被重定向到不安全的地址，已停止');
     // Cloud 固定入口以哈希结尾；跟随七牛跳转后才有安装包文件名。
     // 某些资产服务的最终 URL 只有不透明 ID，此时保留入口原名，避免丢掉原有扩展名。
     const responseName = sanitizeUpdateFileName(new URL(response.url || url).pathname);
@@ -157,10 +164,15 @@ async function runDownload(
     clearTimeout(idleTimer);
     await rm(temporary, { force: true }).catch(() => undefined);
     const aborted = error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
+    const network = error instanceof TypeError || (error instanceof Error && error.message === 'fetch failed');
     state = {
       ...state,
       status: 'error',
-      error: aborted ? '下载超时或已取消，请重试' : error instanceof Error ? error.message : '下载失败',
+      error: aborted
+        ? '下载超时或已取消，请重试'
+        : network
+          ? '无法连接下载服务器，请检查网络或代理'
+          : error instanceof Error ? error.message : '下载失败',
     };
   } finally {
     controller = null;
@@ -178,6 +190,12 @@ export async function startUpdateDownload(
   const fileName = sanitizeUpdateFileName(url.pathname);
   const directory = path.join(dataHome(), 'updates');
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  // 单实例下载：进入新下载前清掉上次崩溃留下的所有 .part，避免永远堆积。
+  const leftovers = await readdir(directory).catch(() => [] as string[]);
+  await Promise.all(
+    leftovers.filter((name) => name.endsWith('.part'))
+      .map((name) => rm(path.join(directory, name), { force: true }).catch(() => undefined)),
+  );
   const destination = path.join(directory, fileName);
   state = {
     status: 'downloading',

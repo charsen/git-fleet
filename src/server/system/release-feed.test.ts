@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { artifactExpectation, checkLatestRelease } from './release-feed.js';
+import { artifactExpectation, checkLatestRelease, installId } from './release-feed.js';
 
 const originalBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
 const originalHome = process.env.GIT_FLEET_DATA_HOME;
@@ -121,6 +121,30 @@ describe('checkLatestRelease', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw abort; }));
 
     expect((await checkLatestRelease('0.2.0')).reason).toContain('超时');
+  });
+
+  it('商店分发保留 open_store，不把商店页当安装包地址', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({
+      ...availablePayload(),
+      action: 'open_store',
+      store_url: 'https://apps.apple.com/app/id123',
+      download: null,
+      mandatory: true,
+    })));
+
+    const result = await checkLatestRelease('0.2.0');
+    expect(result.action).toBe('open_store');
+    expect(result.storeUrl).toBe('https://apps.apple.com/app/id123');
+    expect(result.releaseUrl).toBe('https://github.com/charsen/moo-git-fleet/releases');
+    expect(result.mandatory).toBe(true);
+    expect(result.downloadSha256).toBeNull();
+  });
+
+  it('损坏的 install-id 会被重新生成', async () => {
+    await writeFile(path.join(dataHome, 'install-id'), 'bad id with spaces!\n', { mode: 0o600 });
+    const id = await installId();
+    expect(id).toMatch(/^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$/);
+    expect((await readFile(path.join(dataHome, 'install-id'), 'utf8')).trim()).toBe(id);
   });
 
   it('把安装包大小与 SHA-256 带出并记住，供下载后校验', async () => {
