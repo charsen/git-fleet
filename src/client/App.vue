@@ -225,14 +225,8 @@ import CommitComposer from './components/CommitComposer.vue';
 import CommitHeatmap from './components/CommitHeatmap.vue';
 import ActivityFeed from './components/ActivityFeed.vue';
 import ActivityCommitDrawer from './components/ActivityCommitDrawer.vue';
-import { hasNewActivity } from './activity';
-import type { ActivityAuthorMode, ActivityFeedData, ActivityFeedEvent, AnalyticsRepositoryScope, CloneProgress, ConfigurationAppearance } from '../shared/contracts';
-import {
-  defaultActivityRangeDays,
-  normalizeActivityRangeDays,
-  readStoredActivityRange,
-  type ActivityRangeDays,
-} from '../shared/activity-range';
+import { useActivityFeed } from './use-activity-feed';
+import type { AnalyticsRepositoryScope, CloneProgress, ConfigurationAppearance } from '../shared/contracts';
 import { normalizeAnalyticsRepositoryScope, readStoredAnalyticsRepositoryScope, sameAnalyticsRepositoryScope } from '../shared/analytics-scope';
 import { useCommitComposer } from './use-commit-composer';
 import { useRepositoryDiff } from './use-repository-diff';
@@ -441,40 +435,37 @@ function setAnalyticsMetric(metric: RankingMetric): void {
  * 动态的数据不挂在 react-query 上：它要按游标逐页往同一个列表里追加，
  * 手动管请求序号比给无限查询拼缓存键更直接，也能在换筛选时保留上一份内容。
  */
-const activityRangeStorageKey = 'moo-fleet:activity-range:v1';
-const activityRepositoryStorageKey = 'moo-fleet:activity-repositories:v1';
-const activityAuthorStorageKey = 'moo-fleet:activity-author:v1';
+const activityEnabled = computed(() => activeWorkspace.value === 'activity');
+
+const {
+  activityRange,
+  activityRepositoryScope,
+  activityAuthor,
+  activityQuery,
+  activityLoading,
+  activityRefreshing,
+  activityLoadingMore,
+  activityError,
+  activityHasNew,
+  activityData,
+  activityRefreshBusy,
+  setActivityRange,
+  setActivityRepositoryScope,
+  setActivityQuery,
+  setActivityAuthor,
+  loadActivity,
+  refreshNewActivity,
+} = useActivityFeed({
+  enabled: () => activityEnabled.value,
+  read: (request) => api.activity(request),
+});
+
+/** 仓库清单第一次到达后，按「哪些仓还在」修剪本地保存的范围；只做一次。 */
 const activityScopeHydrated = ref(false);
-/** 搜索词不进本地存储：它是临时动作，刷新页面回到完整时间线更符合预期。 */
-const activityQuery = ref('');
-
-function loadActivityRange(): ActivityRangeDays {
-  try {
-    return readStoredActivityRange(localStorage.getItem(activityRangeStorageKey));
-  } catch {
-    return defaultActivityRangeDays;
-  }
-}
-
-const activityRange = ref<ActivityRangeDays>(loadActivityRange());
-const activityRepositoryScope = ref<AnalyticsRepositoryScope>((() => {
-  try {
-    return readStoredAnalyticsRepositoryScope(localStorage.getItem(activityRepositoryStorageKey));
-  } catch {
-    return null;
-  }
-})());
-const activityAuthor = ref<ActivityAuthorMode>((() => {
-  try {
-    return localStorage.getItem(activityAuthorStorageKey) === 'me' ? 'me' : 'all';
-  } catch {
-    return 'all';
-  }
-})());
 
 /**
  * 从动态卡点开的那次提交。右侧抽屉只展示提交本身（文件 + 补丁），
- * 不再顺带把整个仓库抽屉顶出来——看提交和看仓库是两件事。
+ * 不把整个仓库抽屉顶出来——看提交和看仓库是两件事。
  */
 const activityCommitTarget = ref<{
   repositoryId: string;
@@ -500,196 +491,6 @@ function openActivityCommitRepository(repositoryId: string): void {
   closeActivityCommit();
   openActivityRepository(repositoryId);
 }
-
-const activityEnabled = computed(() => activeWorkspace.value === 'activity');
-const activityEvents = ref<ActivityFeedEvent[]>([]);
-const activitySummary = ref<ActivityFeedData['summary'] | null>(null);
-const activitySources = ref<ActivityFeedData['sources'] | null>(null);
-const activityRangeInfo = ref<ActivityFeedData['range'] | null>(null);
-const activityNextCursor = ref<string | null>(null);
-const activityLoading = ref(false);
-const activityRefreshing = ref(false);
-const activityLoadingMore = ref(false);
-const activityError = ref('');
-const activityHasNew = ref(false);
-let activityRequestSeq = 0;
-let activityLoadedAt = 0;
-let activityPollTimer: number | null = null;
-let activityPollBusy = false;
-
-const activityData = computed<ActivityFeedData | null>(() => (
-  activitySummary.value && activitySources.value && activityRangeInfo.value
-    ? {
-        events: activityEvents.value,
-        nextCursor: activityNextCursor.value,
-        range: activityRangeInfo.value,
-        summary: activitySummary.value,
-        sources: activitySources.value,
-      }
-    : null
-));
-/** 顶栏刷新按钮的忙态：首屏加载与手动刷新都算，翻页不算（否则按钮闪一下）。 */
-const activityRefreshBusy = computed(() => activityLoading.value || activityRefreshing.value);
-
-function setActivityRange(days: ActivityRangeDays): void {
-  const next = normalizeActivityRangeDays(days);
-  if (next === activityRange.value) return;
-  activityRange.value = next;
-  try {
-    localStorage.setItem(activityRangeStorageKey, JSON.stringify(next));
-  } catch {
-    // 浏览器存储不可用时按当前会话生效
-  }
-}
-
-function setActivityRepositoryScope(scope: AnalyticsRepositoryScope): void {
-  activityRepositoryScope.value = normalizeAnalyticsRepositoryScope(scope);
-  try {
-    localStorage.setItem(activityRepositoryStorageKey, JSON.stringify(activityRepositoryScope.value));
-  } catch {
-    // 同上
-  }
-}
-
-/** 子组件已经做 250ms 防抖，这里只落在查询状态上。 */
-function setActivityQuery(value: string): void {
-  activityQuery.value = value.trim();
-}
-
-function setActivityAuthor(author: ActivityAuthorMode): void {
-  if (author === activityAuthor.value) return;
-  activityAuthor.value = author;
-  try {
-    localStorage.setItem(activityAuthorStorageKey, author);
-  } catch {
-    // 同上
-  }
-}
-
-async function loadActivity(reset: boolean, options: { refresh?: boolean } = {}): Promise<void> {
-  if (!activityEnabled.value) return;
-  if (!reset && (activityNextCursor.value === null || activityLoadingMore.value || activityLoading.value || activityRefreshing.value)) return;
-  const requestId = ++activityRequestSeq;
-  if (reset) {
-    activityError.value = '';
-    activityHasNew.value = false;
-    // 已有内容时只淡一层并标「更新中」，不把时间线换成骨架；没有内容才显示骨架。
-    activityRefreshing.value = activityEvents.value.length > 0;
-    activityLoading.value = activityEvents.value.length === 0;
-  } else {
-    activityLoadingMore.value = true;
-  }
-  try {
-    const data = await api.activity({
-      days: activityRange.value,
-      repositoryIds: activityRepositoryScope.value,
-      author: activityAuthor.value,
-      query: activityQuery.value || null,
-      cursor: reset ? null : activityNextCursor.value,
-      limit: 30,
-      refresh: options.refresh === true,
-    });
-    if (requestId !== activityRequestSeq) return;
-    if (reset) {
-      activityEvents.value = data.events;
-      activityNextCursor.value = data.nextCursor;
-      activityLoadedAt = Date.now();
-    } else {
-      // 翻页期间可能有新动态进入窗口：按 id 去重，避免同一张卡出现两次。
-      const seen = new Set(activityEvents.value.map((event) => event.id));
-      activityEvents.value = [...activityEvents.value, ...data.events.filter((event) => !seen.has(event.id))];
-      activityNextCursor.value = data.nextCursor;
-    }
-    activitySummary.value = data.summary;
-    activitySources.value = data.sources;
-    activityRangeInfo.value = data.range;
-  } catch (error) {
-    if (requestId !== activityRequestSeq) return;
-    activityError.value = error instanceof Error && error.message ? error.message : '请稍后重试';
-    if (reset && activityEvents.value.length === 0) {
-      activitySummary.value = null;
-      activitySources.value = null;
-      activityRangeInfo.value = null;
-    }
-  } finally {
-    if (requestId === activityRequestSeq) {
-      activityLoading.value = false;
-      activityRefreshing.value = false;
-      activityLoadingMore.value = false;
-    }
-  }
-}
-
-/** 筛选一变就重新取第一页；不在动态页时不发请求，切回来再按需加载。 */
-watch([activityRange, activityRepositoryScope, activityAuthor, activityQuery], () => {
-  activityLoadedAt = 0;
-  activityHasNew.value = false;
-  if (activityEnabled.value) void loadActivity(true);
-});
-
-/** 顶部有没有新动态：只在页面可见、没有在加载时检查；失败静默，不打扰已有内容。 */
-async function pollActivityForNew(): Promise<void> {
-  if (!activityEnabled.value || document.visibilityState !== 'visible') return;
-  if (activityPollBusy || activityHasNew.value) return;
-  if (activityLoading.value || activityRefreshing.value || activityLoadingMore.value) return;
-  if (!activityData.value) return;
-  const key = JSON.stringify([activityRange.value, activityRepositoryScope.value, activityAuthor.value, activityQuery.value]);
-  activityPollBusy = true;
-  try {
-    const data = await api.activity({
-      days: activityRange.value,
-      repositoryIds: activityRepositoryScope.value,
-      author: activityAuthor.value,
-      query: activityQuery.value || null,
-      limit: 1,
-    });
-    if (!activityEnabled.value) return;
-    const currentKey = JSON.stringify([activityRange.value, activityRepositoryScope.value, activityAuthor.value, activityQuery.value]);
-    if (key !== currentKey) return;
-    if (hasNewActivity(activityEvents.value[0]?.id ?? null, data.events[0]?.id ?? null)) activityHasNew.value = true;
-  } catch {
-    // 轮询是锦上添花：失败时保持现有时间线，不弹错误。
-  } finally {
-    activityPollBusy = false;
-  }
-}
-
-function startActivityPolling(): void {
-  if (activityPollTimer !== null) window.clearInterval(activityPollTimer);
-  activityPollTimer = window.setInterval(() => { void pollActivityForNew(); }, 60_000);
-}
-
-function stopActivityPolling(): void {
-  if (activityPollTimer !== null) window.clearInterval(activityPollTimer);
-  activityPollTimer = null;
-}
-
-async function refreshNewActivity(): Promise<void> {
-  activityHasNew.value = false;
-  await loadActivity(true, { refresh: true });
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-watch(
-  activityEnabled,
-  (enabled) => {
-    if (!enabled) {
-      stopActivityPolling();
-      activityHasNew.value = false;
-      return;
-    }
-    startActivityPolling();
-    // 三分钟内的数据直接复用；切走再切回来不该每次都重扫几十个仓库。
-    if (Date.now() - activityLoadedAt > 180_000) void loadActivity(true);
-    // 数据已经过了一分钟就先查一次：切回来能立刻看到「有新动态」，不用干等下一轮轮询。
-    else if (activityLoadedAt > 0 && Date.now() - activityLoadedAt > 60_000) void pollActivityForNew();
-  },
-  // 动态是默认首屏：不 immediate 的话首帧没有请求，用户会先看到「这段时间还没有动态」，
-  // 点一下刷新才出内容。仓库范围同步从 localStorage 读，不等仓库清单也不会发错范围。
-  { immediate: true },
-);
-
-onBeforeUnmount(stopActivityPolling);
 
 // 真实仓库清单到达后移除已删除/禁用的选择；没有清单时不能清，否则会把本机选择抹掉。
 watch(
