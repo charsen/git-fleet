@@ -97,8 +97,7 @@ function rememberCache(key: string, base: ActivityBase): void {
   }
 }
 
-/** 只给测试和「刷新」按钮用：丢掉某个范围的缓存，下一次请求重新扫。 */
-/** 只给测试和「刷新」按钮用：连磁盘缓存一起丢掉，下一次请求重新扫。 */
+/** 只给测试和「刷新」按钮用：连内存缓存与单仓扫描缓存一起丢掉，下一次请求重新扫。 */
 export function clearActivityCache(): void {
   cache.clear();
   resetActivityCaches();
@@ -148,16 +147,6 @@ export function parseActivityCommits(output: string): Array<Omit<ActivityCommitR
   return commits;
 }
 
-/** 目录是不是 Git 仓库；只用来区分「空仓库（正常）」和「读不到（要去修）」。 */
-async function isGitRepository(cwd: string): Promise<boolean> {
-  try {
-    await runGitText(cwd, ['rev-parse', '--git-dir'], 5_000);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** 本机在某个仓库里的提交邮箱；没有本地配置时回退全局配置。 */
 async function repositoryEmails(cwd: string, globalEmail: string | null): Promise<string[]> {
   const email = await runGitText(cwd, ['config', '--get', 'user.email'], 5_000).catch(() => '');
@@ -187,8 +176,11 @@ function finalizeRepositoryScan(
   emails: string[],
 ): RepositoryScan {
   const start = Date.parse(window.startAt);
+  const end = Date.parse(window.endAt);
+  // 上界也要裁：时钟偏斜或手工 GIT_COMMITTER_DATE 可能造出「未来提交」，
+  // 否则它会顶到时间线第一条，还会在 range.end 之外多出一个日期头。
   const commits = parsed
-    .filter((commit) => Date.parse(commit.at) >= start)
+    .filter((commit) => Date.parse(commit.at) >= start && Date.parse(commit.at) <= end)
     .map((commit) => ({ ...commit, repositoryId: repository.id, repositoryName: repository.name }));
   // 只有「取满了上限、而且最老的一条仍在窗口内」才说明窗口内的提交被截掉了；
   // 最老的一条已经早于窗口起点，说明窗口被完整覆盖。
@@ -235,20 +227,25 @@ async function scanRepository(
   try {
     result = await runGit(cwd, args, logTimeoutMs, undefined, maxLogBytes);
   } catch (error) {
-    // 目录不存在时 spawn 直接 ENOENT，不会返回 exitCode：与「git log 失败」同一类。
-    if (await isGitRepository(cwd)) return { ...emptyScan(repository), emails };
+    // 目录不存在时 spawn 直接 ENOENT，不会返回 exitCode：按「读不到」报出来。
     return { ...emptyScan(repository), emails, unreadable: true, reason: gitFailureReason(error) };
   }
   if (result.exitCode !== 0) {
-    // 空仓库（unborn HEAD）也是「还没有提交」，不是坏仓库：区分开才不会让刚
-    // 初始化的项目在动态来源里标红。
-    if (await isGitRepository(cwd)) return { ...emptyScan(repository), emails };
-    return {
-      ...emptyScan(repository),
-      emails,
-      unreadable: true,
-      reason: gitFailureReason(result.stderr || 'git log 执行失败'),
-    };
+    // 显式的 HEAD 参数在「HEAD 还没出生」时会报 128（新建仓库、orphan 分支、
+    // 或 HEAD 指向坏 ref），但其它分支 / tag 里的提交仍然应该出现在动态里。
+    // 去掉 HEAD 再试一次：成功就只是 HEAD 不可解析（其中空仓库会得到空输出）；
+    // 仍失败才是真的读不到，不能悄悄当成空仓库——那会让整个仓库从时间线上消失。
+    const withoutHead = await runGit(cwd, args.filter((argument) => argument !== 'HEAD'), logTimeoutMs, undefined, maxLogBytes)
+      .catch(() => null);
+    if (!withoutHead || withoutHead.exitCode !== 0) {
+      return {
+        ...emptyScan(repository),
+        emails,
+        unreadable: true,
+        reason: gitFailureReason(withoutHead?.stderr || result.stderr || 'git log 执行失败'),
+      };
+    }
+    result = withoutHead;
   }
   let parsed: ParsedCommit[];
   try {
@@ -344,9 +341,10 @@ async function buildBase(options: ActivityQuery, window: ActivityWindow): Promis
   // 缓存按整个保留期读取，这里再按所选窗口起点裁剪；操作极少，过滤成本可忽略。
   const rawOperations = await readFeedOperations(isFeedOperationCandidate);
   const start = Date.parse(window.startAt);
+  const end = Date.parse(window.endAt);
   const windowOperations = rawOperations.filter((record) => {
     const at = Date.parse(record.finishedAt ?? record.startedAt ?? '');
-    return Number.isFinite(at) && at >= start;
+    return Number.isFinite(at) && at >= start && at <= end;
   });
   const operations = groupOperationBatches(toOperationEvents(windowOperations, allowedIds));
   const events = buildActivityEvents(commits, operations);
@@ -380,9 +378,12 @@ export async function loadActivityFeed(options: ActivityQuery): Promise<Activity
   const key = cacheKey(options);
   const cached = cache.get(key);
   const fresh = cached !== undefined && Date.now() - cached.createdAt < cacheTtlMs;
-  const base = !options.refresh && fresh ? cached.base : await buildBase(options, window);
-  // 手动刷新重建出来的结果也要进缓存：否则紧接着的翻页/切回会拿到刷新前的旧窗口。
-  if (!fresh) rememberCache(key, base);
+  // 「这次要重建」与「缓存是否新鲜」是两件事：手动刷新会在缓存仍新鲜时强制重建。
+  // 重建结果必须无条件写回，否则紧接着的翻页/切回又会拿到刷新前的旧窗口
+  // （只按 !fresh 判断时会把这个新结果丢掉）。
+  const rebuild = options.refresh || !fresh;
+  const base = rebuild ? await buildBase(options, window) : cached.base;
+  if (rebuild) rememberCache(key, base);
   // 搜索在整窗事件上做，再重新汇总：摘要与日期头必须跟筛选结果一致，
   // 否则「搜到 3 条」下面却写着 62 次提交。
   const events = options.query ? filterActivityEvents(base.events, options.query) : base.events;

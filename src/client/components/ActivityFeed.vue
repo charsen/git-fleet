@@ -412,12 +412,21 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
                       v-for="commit in commitRows(event)"
                       :key="commit.hash"
                       class="activity-commit"
-                      title="查看这次提交"
                       @click.stop="openCommit($event, event, commit)"
                     >
-                      <code class="activity-hash" :title="commit.hash">{{ shortHash(commit.hash) }}</code>
-                      <span class="activity-subject">{{ commit.subject || '（无提交说明）' }}</span>
-                      <span v-for="reference in commitRefs(commit)" :key="reference" class="activity-ref">{{ reference }}</span>
+                      <!-- 真正的可聚焦入口是这颗 button：提交行整行可点，但键盘/读屏需要一个原生按钮，
+                           不能只给 li 挂 tabindex（那样没有按钮语义，也拿不到 Space 的默认激活）。 -->
+                      <button
+                        class="activity-commit-open"
+                        type="button"
+                        :title="'查看这次提交 ' + shortHash(commit.hash)"
+                        :aria-label="'查看提交 ' + shortHash(commit.hash) + ' ' + (commit.subject || '（无提交说明）')"
+                        @click.stop="openCommit($event, event, commit)"
+                      >
+                        <code class="activity-hash" :title="commit.hash">{{ shortHash(commit.hash) }}</code>
+                        <span class="activity-subject">{{ commit.subject || '（无提交说明）' }}</span>
+                        <span v-for="reference in commitRefs(commit)" :key="reference" class="activity-ref">{{ reference }}</span>
+                      </button>
                       <button
                         class="activity-copy"
                         :class="{ 'activity-copy--done': copiedHash === commit.hash }"
@@ -956,15 +965,33 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
   display: flex;
   align-items: baseline;
   gap: 7px;
-  /* 提交行本身就是「看这次提交」的入口：给一点内缩与可点反馈，和卡片其它区域区分开 */
+  /* 提交行整行是「看这次提交」的鼠标热区；键盘入口是里面的 .activity-commit-open 按钮 */
   margin: 0 -6px;
-  padding: 2px 6px;
+  padding: 0;
   border-radius: 6px;
   cursor: pointer;
 }
 
 .activity-commit:hover { background: var(--color-surface-hover); }
-.activity-commit:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 1px; }
+
+.activity-commit-open {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.activity-commit-open:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 1px; }
 
 .activity-hash {
   flex: none;
@@ -994,6 +1021,7 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
   flex: none;
   width: 22px;
   height: 22px;
+  margin-right: 6px;
   display: grid;
   place-items: center;
   color: var(--color-text-muted);

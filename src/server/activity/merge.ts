@@ -141,40 +141,30 @@ export function buildActivityEvents(
       }],
     });
   }
-  return events;
+  // 分组完成后按「事件自身的时间 + 事件 id」重排：同刻事件在时间线里的顺序，
+  // 必须和游标用的 event.id 比较完全一致，否则翻页会跳过同刻的卡。
+  return events.sort(compareActivityOrder);
 }
 
-/** 窗口内全部动态的摘要；按原始提交条数计数，不是卡片数。 */
+/** 时间倒序；时间相同按事件 id 倒序（code unit 比较，与游标记账同一套规则）。 */
+function compareActivityOrder(left: ActivityFeedEvent, right: ActivityFeedEvent): number {
+  const delta = Date.parse(right.at) - Date.parse(left.at);
+  if (delta !== 0) return delta;
+  return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
+}
+
+/**
+ * 窗口内全部动态的摘要；按原始提交条数计数，不是卡片数。
+ *
+ * 日期桶按「事件卡所在的那一天」汇总，与页面上的日期头一致。逐提交分桶会把跨过
+ * 午夜的一张提交卡拆到两天，其中较早那天没有日期头，日期头的数字就会小于卡里
+ * 的「提交 N 次」。
+ */
 export function summarizeActivity(
   events: ActivityFeedEvent[],
   commits: ActivityCommitRaw[],
 ): ActivityFeedSummary {
-  const repositories = new Set<string>();
-  const authors = new Set<string>();
-  const days: Record<string, ActivityDayCounts> = {};
-  for (const commit of commits) {
-    authors.add(commit.authorName);
-    const date = localIsoDate(new Date(commit.at));
-    days[date] ??= { commits: 0, operations: 0 };
-    days[date]!.commits += 1;
-  }
-  let operations = 0;
-  for (const event of events) {
-    const date = localIsoDate(new Date(event.at));
-    if (event.kind === 'operation-batch') {
-      for (const item of event.repositories) repositories.add(item.repositoryId);
-      operations += 1;
-      days[date] ??= { commits: 0, operations: 0 };
-      days[date]!.operations += 1;
-      continue;
-    }
-    repositories.add(event.repositoryId);
-    if (event.kind === 'commit-group') continue;
-    operations += 1;
-    days[date] ??= { commits: 0, operations: 0 };
-    days[date]!.operations += 1;
-  }
-  return { commits: commits.length, operations, repositories: repositories.size, authors: authors.size, days };
+  return { ...summarizeActivityEvents(events), commits: commits.length };
 }
 
 /** 游标格式：`<ISO 时间>|<事件 id>`；两边都不含 `|`。 */

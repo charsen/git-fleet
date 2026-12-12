@@ -276,8 +276,158 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     const afterGc = (await get('?q=' + encodeURIComponent('beta after gc') + '&refresh=1')).json<ActivityFeedData>();
     expect(afterGc.summary.commits).toBe(1);
 
+    // 未来时间（时钟偏斜 / 手工 GIT_COMMITTER_DATE）不能进窗口：否则会顶到时间线第一条，
+    // 并在 range.end 之外多出一个日期头。
+    await commitAt(alpha, 'alpha from the future', new Date(Date.now() + 60 * 60_000));
+    const future = (await get('?q=' + encodeURIComponent('from the future') + '&refresh=1')).json<ActivityFeedData>();
+    expect(future.events).toEqual([]);
+    expect(future.summary.commits).toBe(0);
+
+    // 旧版本写下的操作记录可能没有 batchId 字段：失败的 Fetch 不能被当成批次丢掉。
+    await appendFile(
+      opsFile,
+      JSON.stringify({
+        ...operation({
+          id: 'legacy-fetch',
+          repositoryId: 'alpha',
+          repositoryName: 'alpha',
+          type: 'fetch',
+          state: 'failed',
+          message: 'legacy-fetch-message',
+          startedAt: hoursAgo(2).toISOString(),
+          finishedAt: hoursAgo(2).toISOString(),
+        }),
+        batchId: undefined,
+      }) + '\n',
+    );
+    const legacy = (await get('?q=' + encodeURIComponent('legacy-fetch-message') + '&refresh=1')).json<ActivityFeedData>();
+    expect(legacy.summary.operations).toBe(1);
+
     // 刷新参数绕过 15 秒缓存，仍然返回同一份结构。
     expect((await get('?refresh=1')).statusCode).toBe(200);
+  } finally {
+    await app.close();
+  }
+});
+
+it('手动刷新后的时间线替换缓存，紧接的请求不再退回旧窗口', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'mf-activity-refresh-'));
+  for (const [variable, directory] of [
+    ['GIT_FLEET_HOME', 'fleet'], ['GIT_FLEET_CLAUDE_HOME', 'claude'], ['GIT_FLEET_CODEX_HOME', 'codex'],
+  ]) vi.stubEnv(variable, path.join(root, directory));
+  vi.stubEnv('GIT_FLEET_PORT', '8789');
+  vi.resetModules();
+
+  const repositoryPath = path.join(root, 'alpha');
+  await mkdir(repositoryPath);
+  await execute('git', ['-C', repositoryPath, 'init', '-q', '-b', 'main']);
+  const repository: RepositoryConfig = {
+    id: 'alpha', name: 'alpha', root: 'fixture', path: repositoryPath, group: 'Demo', enabled: true, pinned: false,
+    order: 0, tags: [], aiCommitPolicy: 'disabled',
+    capabilities: { fetch: true, pull: true, push: true, stage: true, commit: true, stash: true },
+  };
+  const { updateRepositories } = await import('./config/store.js');
+  await updateRepositories(() => ({
+    version: 1,
+    settings: { roots: {}, defaultRemote: 'origin', scanDepth: 2, localScanConcurrency: 2, networkConcurrency: 2 },
+    repositories: [repository],
+  }));
+
+  const operationsDirectory = path.join(root, 'fleet', '.data', 'operations');
+  await mkdir(operationsDirectory, { recursive: true });
+  const logPath = path.join(operationsDirectory, 'operations-' + new Date().toISOString().slice(0, 10) + '.jsonl');
+  const record = (id: string, hours: number) => operation({
+    id,
+    repositoryId: 'alpha',
+    repositoryName: 'alpha',
+    type: 'push',
+    state: 'success',
+    message: '已推送 ' + id,
+    startedAt: hoursAgo(hours).toISOString(),
+    finishedAt: hoursAgo(hours).toISOString(),
+  });
+  const writeLog = async (records: Array<Record<string, unknown>>) => {
+    await writeFile(logPath, records.map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+  };
+  await writeLog([record('recent', 1), record('middle', 2), record('oldest', 3)]);
+
+  const { buildApp } = await import('./app.js');
+  const app = await buildApp();
+  const get = (query = '') => app.inject({ method: 'GET', url: '/api/activity' + query, headers: { host: '127.0.0.1:8789' } });
+  try {
+    const first = (await get('?limit=1&refresh=1')).json<ActivityFeedData>();
+    expect(first.summary.operations).toBe(3);
+    expect(first.events.map((event) => event.id)).toEqual(['recent']);
+
+    // 整份重写日志：新增一条落在第一页与第二页之间的操作，前缀变了必须整段重读。
+    await writeLog([record('recent', 1), record('inserted', 1.5), record('middle', 2), record('oldest', 3)]);
+    const refreshed = (await get('?limit=1&refresh=1')).json<ActivityFeedData>();
+    expect(refreshed.summary.operations).toBe(4);
+
+    // 刷新后 15 秒内的下一次请求必须基于刷新结果，而不是刷新前的缓存：
+    // 旧实现只在缓存过期时才写回，refresh=1 重建的 base 被丢掉，翻页/切回会退回旧窗口。
+    const afterRefresh = (await get('?limit=1')).json<ActivityFeedData>();
+    expect(afterRefresh.summary.operations).toBe(4);
+    const secondPage = (await get('?limit=1&cursor=' + encodeURIComponent(first.nextCursor!))).json<ActivityFeedData>();
+    expect(secondPage.events.map((event) => event.id)).toEqual(['inserted']);
+  } finally {
+    await app.close();
+  }
+});
+
+it('HEAD 不可解析的仓库不会整仓消失，坏引用才标为读不到', async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'mf-activity-head-'));
+  for (const [variable, directory] of [
+    ['GIT_FLEET_HOME', 'fleet'], ['GIT_FLEET_CLAUDE_HOME', 'claude'], ['GIT_FLEET_CODEX_HOME', 'codex'],
+  ]) vi.stubEnv(variable, path.join(root, directory));
+  vi.stubEnv('GIT_FLEET_PORT', '8790');
+  vi.resetModules();
+
+  const repositories: RepositoryConfig[] = [];
+  const make = async (name: string) => {
+    const directory = path.join(root!, name);
+    await mkdir(directory);
+    await execute('git', ['-C', directory, 'init', '-q', '-b', 'main']);
+    await execute('git', ['-C', directory, 'config', 'user.name', 'Me']);
+    await execute('git', ['-C', directory, 'config', 'user.email', 'me@example.test']);
+    await execute('git', ['-C', directory, 'config', 'commit.gpgsign', 'false']);
+    repositories.push({
+      id: name, name, root: 'fixture', path: directory, group: 'Demo', enabled: true, pinned: false,
+      order: 0, tags: [], aiCommitPolicy: 'disabled',
+      capabilities: { fetch: true, pull: true, push: true, stage: true, commit: true, stash: true },
+    });
+    return directory;
+  };
+
+  // gh-pages 式的 orphan HEAD：HEAD 尚未出生，但 main 上的提交仍然存在。
+  const orphan = await make('orphan');
+  await commitAt(orphan, 'main still has commits', hoursAgo(2));
+  await execute('git', ['-C', orphan, 'checkout', '-q', '--orphan', 'gh-pages']);
+
+  // 坏引用：refs/heads/broken 指向不存在的对象，整仓读不到。
+  const broken = await make('broken');
+  await commitAt(broken, 'broken repo commit', hoursAgo(1));
+  await writeFile(path.join(broken, '.git', 'refs', 'heads', 'broken'), 'f'.repeat(40) + '\n');
+
+  const { updateRepositories } = await import('./config/store.js');
+  await updateRepositories(() => ({
+    version: 1,
+    settings: { roots: {}, defaultRemote: 'origin', scanDepth: 2, localScanConcurrency: 2, networkConcurrency: 2 },
+    repositories,
+  }));
+
+  const { buildApp } = await import('./app.js');
+  const app = await buildApp();
+  try {
+    const data = (await app.inject({
+      method: 'GET',
+      url: '/api/activity?refresh=1',
+      headers: { host: '127.0.0.1:8790' },
+    })).json<ActivityFeedData>();
+    expect(data.summary.commits).toBe(1);
+    expect(data.events.some((event) => event.kind === 'commit-group' && event.repositoryId === 'orphan')).toBe(true);
+    expect(data.sources.commits.unreadable).toMatchObject({ count: 1, names: ['broken'] });
+    expect(data.sources.commits.scanned).toBe(1);
   } finally {
     await app.close();
   }

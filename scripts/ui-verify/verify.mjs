@@ -2562,6 +2562,22 @@ await pressEsc();
 await sleep(400);
 const commitDrawerClosed = await ev(`!document.querySelector('.activity-commit-drawer')`);
 const commitDrawerUnlocked = await ev(`!document.documentElement.classList.contains('scroll-locked')`);
+// 提交行必须能用键盘打开：聚焦原生按钮后按 Enter（Space 也会激活同一颗按钮）。
+await ev(`document.querySelector('.activity-commit-open')?.focus()`);
+const keyboardFocus = await ev(`document.activeElement?.classList.contains('activity-commit-open')`);
+// macOS 的 CDP 键盘事件必须带 nativeVirtualKeyCode；Enter 还要带 text 才会触发按钮的默认激活
+// （只有 keyDown/keyUp 时页面收得到事件，但 button 不会真的被点）。
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r' });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+await sleep(900);
+const keyboardDrawer = JSON.parse(await ev(`JSON.stringify({
+  open: !!document.querySelector('.activity-commit-drawer'),
+  repo: !!document.querySelector('.repo-workspace-shell'),
+  hash: document.querySelector('.activity-commit-drawer .workspace-commit-meta code')?.textContent.trim() ?? '',
+})`));
+await pressEsc();
+await sleep(400);
+const keyboardDrawerClosed = await ev(`!document.querySelector('.activity-commit-drawer')`);
 // 抽屉里的仓库名：先关提交抽屉，再进仓库，不叠两层
 await ev(`document.querySelector('.activity-card--commit .activity-commit')?.click()`);
 await sleep(900);
@@ -2595,6 +2611,7 @@ await runGroup(
   add('滚轮不会穿透到背后页面', ${JSON.stringify(drawerWheel)}.afterBackgroundWheel === ${JSON.stringify(drawerWheel)}.pinned, 'pageY ' + ${JSON.stringify(drawerWheel)}.pinned + ' → ' + ${JSON.stringify(drawerWheel)}.afterBackgroundWheel);
   add('Esc 关闭提交抽屉', ${JSON.stringify(commitDrawerClosed)}, '${commitDrawerClosed}');
   add('关闭抽屉后恢复滚动', ${JSON.stringify(commitDrawerUnlocked)}, '${commitDrawerUnlocked}');
+  add('提交行可用键盘打开与关闭', ${JSON.stringify(keyboardFocus)} && ${JSON.stringify(keyboardDrawer)}.open && !${JSON.stringify(keyboardDrawer)}.repo && ${JSON.stringify(keyboardDrawer)}.hash.length > 0 && ${JSON.stringify(keyboardDrawerClosed)}, 'focus=' + ${JSON.stringify(keyboardFocus)} + ' open=' + ${JSON.stringify(keyboardDrawer)}.open + ' closed=' + ${JSON.stringify(keyboardDrawerClosed)});
   add('抽屉里的仓库名先进仓库、不叠两层', ${JSON.stringify(switchedToRepo.repo && !switchedToRepo.commit)}, JSON.stringify(${JSON.stringify(switchedToRepo)}));
   add('整张卡的空隙仍然进仓库', ${JSON.stringify(activityCardClicked)} && ${JSON.stringify(activityRepoDrawer)} && ${JSON.stringify(activityRepoClosed)}, '${activityRepoDrawer}');
 `,

@@ -78,6 +78,36 @@ describe('动态合并与分组', () => {
     const right = operation('op-a', 10);
     expect(buildActivityEvents([], [left, right]).map((event) => event.id)).toEqual(['op-b', 'op-a']);
   });
+
+  it('同刻的提交和批量卡按事件 id 排序，游标翻页不会漏掉其中一张', () => {
+    const batch = {
+      kind: 'operation-batch' as const,
+      id: 'batch:zzz',
+      at: at(10),
+      type: 'push' as const,
+      state: 'success' as const,
+      repositories: [{
+        repositoryId: 'acme',
+        repositoryName: 'acme-web',
+        state: 'success' as const,
+        message: '已推送',
+        durationMs: 1200,
+        details: null,
+      }],
+      successCount: 1,
+      failedCount: 0,
+    };
+    const events = buildActivityEvents([raw(10)], [batch]);
+    // 事件 id 是 commits:<repo>:<hash> 与 batch:<id>；排序与游标必须用同一把尺子。
+    expect(events.map((event) => event.id)).toEqual([
+      'commits:acme:' + 'a'.repeat(39) + '0',
+      'batch:zzz',
+    ]);
+    const firstPage = paginateActivity(events, null, 1);
+    const secondPage = paginateActivity(events, decodeActivityCursor(firstPage.nextCursor), 1);
+    expect([...firstPage.events, ...secondPage.events].map((event) => event.id))
+      .toEqual(events.map((event) => event.id));
+  });
 });
 
 describe('动态摘要与作者筛选', () => {
@@ -90,6 +120,22 @@ describe('动态摘要与作者筛选', () => {
     expect(summary.repositories).toBe(1);
     expect(summary.authors).toBe(1);
     expect(summary.days['2026-12-11']).toEqual({ commits: 2, operations: 1 });
+  });
+
+  it('跨午夜的提交卡按卡片所在的日期汇总，日期头与卡里的条数一致', () => {
+    // 本地 23:50 与次日 00:10，间隔 20 分钟会合成一张卡；卡片展示在次日。
+    const firstAt = new Date(2026, 11, 11, 23, 50, 0);
+    const secondAt = new Date(2026, 11, 12, 0, 10, 0);
+    const commits = [
+      raw(0, { at: firstAt.toISOString() }),
+      raw(0, { at: secondAt.toISOString(), hash: 'b'.repeat(40) }),
+    ];
+    const events = buildActivityEvents(commits, []);
+    expect(events).toHaveLength(1);
+    const summary = summarizeActivity(events, commits);
+    expect(summary.commits).toBe(2);
+    expect(summary.days['2026-12-11']).toBeUndefined();
+    expect(summary.days['2026-12-12']).toEqual({ commits: 2, operations: 0 });
   });
 
   it('只看我按邮箱（不区分大小写）筛选提交，操作不受影响', () => {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import type { OperationRecord } from '../../shared/contracts.js';
 import { runGitText } from '../git/runner.js';
-import { operationLogRetentionDaysValue, operationLogSnapshots } from '../operations/service.js';
+import { operationLogRetentionDaysValue, operationLogSnapshots, type OperationLogSnapshot } from '../operations/service.js';
 import type { ActivityCommitRaw } from './merge.js';
 
 /**
@@ -139,6 +139,10 @@ export function readCommitScan(cwd: string, fingerprint: string): CommitScanCach
     commitScanCache.delete(cwd);
     return null;
   }
+  // 命中即刷新写入顺序：仓库数超过上限时按 LRU 淘汰，否则「最常看的那些仓」
+  // 会跟一堆只看过一次的仓一起被轮换掉，每次重建都得重跑 git log。
+  commitScanCache.delete(cwd);
+  commitScanCache.set(cwd, cached);
   return cached;
 }
 
@@ -165,8 +169,11 @@ function parseOperationChunk(
     if (!line) continue;
     try {
       const parsed = JSON.parse(line) as OperationRecord;
-      if (!accept(parsed)) continue;
-      records.push({ ...parsed, batchId: parsed.batchId ?? null });
+      // 先补默认再交给 accept：旧版本写下的记录可能没有 batchId 字段，
+      // 用 undefined 去判「是不是批次」会把单仓失败 Fetch 误判成批次而丢掉。
+      const record = { ...parsed, batchId: parsed.batchId ?? null };
+      if (!accept(record)) continue;
+      records.push(record);
     } catch {
       // 单行损坏不影响其余记录。
     }
@@ -174,46 +181,8 @@ function parseOperationChunk(
   return { records, consumed: Buffer.byteLength(complete, 'utf8') };
 }
 
-/** 读取「值得进动态」的操作记录：按文件增量解析 + 按保留期过滤。 */
-export async function readFeedOperations(
-  accept: (record: OperationRecord) => boolean,
-): Promise<OperationRecord[]> {
-  const snapshots = await operationLogSnapshots().catch(() => []);
-  const present = new Set(snapshots.map((snapshot) => snapshot.name));
-  for (const name of [...operationFileCache.keys()]) {
-    if (!present.has(name)) operationFileCache.delete(name);
-  }
-  for (const snapshot of snapshots) {
-    const cached = operationFileCache.get(snapshot.name);
-    if (cached && cached.ino === snapshot.ino && cached.size === snapshot.size && cached.mtimeMs === snapshot.mtimeMs) continue;
-    const buffer = await readFile(snapshot.path).catch(() => null);
-    if (!buffer) continue;
-    // 文件只在末尾追加、且前缀没被改写：从上次消费的位置读尾巴。
-    // 前缀对不上说明整份被重写过（排序后覆盖写），必须重读。
-    if (cached && cached.ino === snapshot.ino && snapshot.size > cached.size
-      && cached.prefix === logPrefixHash(buffer)) {
-      const parsed = parseOperationChunk(buffer.subarray(cached.offset).toString('utf8'), accept);
-      if (parsed.records.length > 0) {
-        cached.records.push(...parsed.records);
-        if (cached.records.length > feedOperationLimit) cached.records.splice(0, cached.records.length - feedOperationLimit);
-      }
-      cached.offset += parsed.consumed;
-      cached.size = snapshot.size;
-      cached.mtimeMs = snapshot.mtimeMs;
-      cached.ino = snapshot.ino;
-      continue;
-    }
-    // 新文件、被重写或变短：整段重读。
-    const parsed = parseOperationChunk(buffer.toString('utf8'), accept);
-    operationFileCache.set(snapshot.name, {
-      size: snapshot.size,
-      mtimeMs: snapshot.mtimeMs,
-      ino: snapshot.ino,
-      prefix: logPrefixHash(buffer),
-      offset: parsed.consumed,
-      records: parsed.records,
-    });
-  }
+/** 把各文件缓存里的记录按保留期过滤、按时间倒序截断，得到最终要展示的操作。 */
+function collectCachedOperations(): OperationRecord[] {
   const retentionStart = Date.now() - operationLogRetentionDaysValue() * 86_400_000;
   const records: OperationRecord[] = [];
   for (const entry of operationFileCache.values()) {
@@ -228,6 +197,77 @@ export async function readFeedOperations(
     records.length = feedOperationLimit;
   }
   return records;
+}
+
+/** 把一个分片的新增内容并进缓存；签名不变时零 IO。 */
+async function syncOperationFile(
+  snapshot: OperationLogSnapshot,
+  accept: (record: OperationRecord) => boolean,
+): Promise<void> {
+  const cached = operationFileCache.get(snapshot.name);
+  if (cached && cached.ino === snapshot.ino && cached.size === snapshot.size && cached.mtimeMs === snapshot.mtimeMs) return;
+  const buffer = await readFile(snapshot.path).catch(() => null);
+  if (!buffer) return;
+  // 文件只在末尾追加、且前缀没被改写：从上次消费的位置读尾巴。
+  // 前缀对不上说明整份被重写过（排序后覆盖写），必须重读。
+  if (cached && cached.ino === snapshot.ino && snapshot.size > cached.size
+    && cached.prefix === logPrefixHash(buffer)) {
+    const parsed = parseOperationChunk(buffer.subarray(cached.offset).toString('utf8'), accept);
+    if (parsed.records.length > 0) {
+      cached.records.push(...parsed.records);
+      if (cached.records.length > feedOperationLimit) cached.records.splice(0, cached.records.length - feedOperationLimit);
+    }
+    cached.offset += parsed.consumed;
+    cached.size = snapshot.size;
+    cached.mtimeMs = snapshot.mtimeMs;
+    cached.ino = snapshot.ino;
+    return;
+  }
+  // 新文件、被重写或变短：整段重读。
+  const parsed = parseOperationChunk(buffer.toString('utf8'), accept);
+  operationFileCache.set(snapshot.name, {
+    size: snapshot.size,
+    mtimeMs: snapshot.mtimeMs,
+    ino: snapshot.ino,
+    prefix: logPrefixHash(buffer),
+    offset: parsed.consumed,
+    records: parsed.records,
+  });
+}
+
+/** 读取「值得进动态」的操作记录：按文件增量解析 + 按保留期过滤。 */
+export async function readFeedOperations(
+  accept: (record: OperationRecord) => boolean,
+): Promise<OperationRecord[]> {
+  let snapshots: Awaited<ReturnType<typeof operationLogSnapshots>>;
+  try {
+    snapshots = await operationLogSnapshots();
+  } catch {
+    // 操作目录暂时读不到（权限变化、被杀软占用、句柄耗尽）时保留已有缓存：
+    // 退化成「0 条操作」会让动态整块只剩提交，用户会以为操作记录被清空了。
+    return collectCachedOperations();
+  }
+  const present = new Set(snapshots.map((snapshot) => snapshot.name));
+  for (const name of [...operationFileCache.keys()]) {
+    if (!present.has(name)) operationFileCache.delete(name);
+  }
+  // 从最新分片往前读，攒够上限就停：动态只展示最新 5000 条操作，冷启动没必要
+  // 把 30 天（默认每天 5 MB 上限）的 JSONL 全解析一遍。未读到的旧分片不会进缓存，
+  // 下次调用继续按需补；命中缓存时这里只剩 stat，成本很低。
+  const retentionStart = Date.now() - operationLogRetentionDaysValue() * 86_400_000;
+  let retained = 0;
+  for (const snapshot of [...snapshots].reverse()) {
+    await syncOperationFile(snapshot, accept);
+    const entry = operationFileCache.get(snapshot.name);
+    if (entry) {
+      retained += entry.records.reduce((count, record) => {
+        const at = Date.parse(record.finishedAt ?? record.startedAt ?? '');
+        return Number.isFinite(at) && at >= retentionStart ? count + 1 : count;
+      }, 0);
+    }
+    if (retained >= feedOperationLimit) break;
+  }
+  return collectCachedOperations();
 }
 
 /** 丢掉全部缓存；下一次请求重新扫。 */
