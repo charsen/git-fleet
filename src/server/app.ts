@@ -1315,12 +1315,13 @@ export async function buildApp() {
   });
   app.post('/api/repositories/:id/pull', async (request) => {
     const id = (request.params as { id: string }).id;
-    const { stashFirst, rebase } = syncPullSchema.parse(request.body ?? {});
+    const { stashFirst, rebase, ffOnly } = syncPullSchema.parse(request.body ?? {});
     const { config, repository, absolutePath } = await managedRepository(id);
     return runOperation(repository, 'pull', async () => {
       const output = await pullRepository(config, repository, absolutePath, {
         stashFirst,
         rebase,
+        ffOnly,
         onProgress: (message) => reportOperationProgress(repository.id, `Pull · ${message}`),
       });
       return {
@@ -1392,12 +1393,13 @@ export async function buildApp() {
   });
   app.post('/api/repositories/:id/sync', async (request) => {
     const id = (request.params as { id: string }).id;
-    const { stashFirst, rebase } = syncPullSchema.parse(request.body ?? {});
+    const { stashFirst, rebase, ffOnly } = syncPullSchema.parse(request.body ?? {});
     const { config, repository, absolutePath } = await managedRepository(id);
     return runOperation(repository, 'sync', async () => {
       const output = await syncRepository(config, repository, absolutePath, {
         stashFirst,
         rebase,
+        ffOnly,
         onProgress: (message) => reportOperationProgress(repository.id, `同步 · ${message}`),
       });
       return {
