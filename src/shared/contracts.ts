@@ -1690,6 +1690,8 @@ export interface UpdateDownloadStatus {
   error: string | null;
   /** 是否已按更新服务给的 size/SHA-256 校验通过；未校验的安装包不允许直接打开。 */
   verified: boolean;
+  /** 本次下载对应的安装包地址；用于区分「上一次检查留下的已完成下载」。 */
+  url: string | null;
 }
 
 /**

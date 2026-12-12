@@ -211,6 +211,7 @@ describe('startUpdateDownload', () => {
       const current = updateDownloadStatus();
       expect(current.status).toBe('done');
       expect(current.verified).toBe(true);
+      expect(current.url).toBe(`${server.base}/Moo-Fleet.dmg`);
     } finally {
       await server.close();
       if (prevBase === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;

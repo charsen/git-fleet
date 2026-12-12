@@ -108,6 +108,7 @@ let state: UpdateDownloadStatus = {
   fileName: null,
   error: null,
   verified: false,
+  url: null,
 };
 
 /** 一段数据都没收到就中止的阈值；有进展会重置。 */
@@ -234,6 +235,7 @@ export async function startUpdateDownload(
     fileName,
     error: null,
     verified: false,
+    url: url.toString(),
   };
   controller = new AbortController();
   const signal = controller.signal;

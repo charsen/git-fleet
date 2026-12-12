@@ -46,13 +46,13 @@ function startPoll(): void {
 
 async function start(): Promise<void> {
   if (!props.url) return;
-  status.value = { status: 'downloading', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null, error: null, verified: false };
+  status.value = { status: 'downloading', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null, error: null, verified: false, url: props.url };
   try {
     status.value = await api.startUpdateDownload(props.url);
     startPoll();
   } catch (error) {
     status.value = {
-      status: 'error', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null, verified: false,
+      status: 'error', receivedBytes: 0, totalBytes: null, filePath: null, fileName: null, verified: false, url: props.url,
       error: error instanceof Error ? error.message : '下载更新失败',
     };
   }
@@ -76,6 +76,9 @@ async function resume(): Promise<void> {
   try {
     const current = await api.updateDownloadStatus();
     if (current.status === 'idle') return;
+    // 服务端只保留一份下载状态：若它属于另一个安装包地址（上一次检查留下的），
+    // 不能把它当成当前版本已下载，否则会显示旧文件名并提供打开旧包。
+    if (current.url && props.url && current.url !== props.url) return;
     status.value = current;
     if (current.status === 'downloading') startPoll();
   } catch { /* 读不到就按 idle 处理 */ }
