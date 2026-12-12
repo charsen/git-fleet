@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -217,14 +217,11 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(opsFresh.summary.operations).toBe(1);
     expect(opsFresh.events[0]).toMatchObject({ kind: 'operation' });
 
-    // 操作缓存落盘后，即使清空内存缓存也要能从磁盘恢复（下次启动走这条路径）。
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    const cacheFile = path.join(root, 'fleet', '.data', 'activity-operations-cache.json');
-    expect(await readFile(cacheFile, 'utf8')).toContain('user-after-cache');
+    // 缓存只在内存：清空后重新解析整段日志，结果必须与命中时一致。
     const { clearActivityCache } = await import('./activity/service.js');
     clearActivityCache();
-    const hydrated = (await get('?q=' + encodeURIComponent('cache-test') + '&refresh=1')).json<ActivityFeedData>();
-    expect(hydrated.summary.operations).toBe(1);
+    const rescan = (await get('?q=' + encodeURIComponent('cache-test') + '&refresh=1')).json<ActivityFeedData>();
+    expect(rescan.summary.operations).toBe(1);
 
     // 整份重写不能被当成追加：日志按时间排序后覆盖写会让「变大」但前缀已变，
     // 只读尾巴就会把前半段新记录丢掉（验收夹具里正是这种写法）。
@@ -253,12 +250,9 @@ it('动态接口按范围、仓库、作者筛选，并分页返回提交与操�
     expect(tagged.summary.commits).toBe(1);
     expect(taggedGroup?.commits?.some((commit) => commit.tags.includes('v-cache-probe'))).toBe(true);
 
-    // 单仓扫描缓存同样落盘（一仓一个文件）；清空内存后仍能恢复提交。
-    const commitCacheDir = path.join(root, 'fleet', '.data', 'activity-commit-scan');
-    expect((await readdir(commitCacheDir)).length).toBeGreaterThan(0);
     clearActivityCache();
-    const hydratedCommits = (await get('?q=' + encodeURIComponent('alpha ten days') + '&refresh=1')).json<ActivityFeedData>();
-    expect(hydratedCommits.summary.commits).toBe(1);
+    const rescannedCommits = (await get('?q=' + encodeURIComponent('alpha ten days') + '&refresh=1')).json<ActivityFeedData>();
+    expect(rescannedCommits.summary.commits).toBe(1);
 
     // 引用指纹必须覆盖 refs/remotes：fetch 回来的提交要立刻出现在时间线里。
     const bare = path.join(root!, 'origin.git');
