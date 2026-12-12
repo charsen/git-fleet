@@ -92,6 +92,14 @@ export async function pruneUpdateDirectory(directory: string, keep = 3): Promise
   return removed;
 }
 
+/** 单实例下载：开始新下载前清掉上次崩溃留下的 .part。 */
+export async function sweepPartialDownloads(directory: string): Promise<string[]> {
+  const names = await readdir(directory).catch(() => [] as string[]);
+  const partials = names.filter((name) => name.endsWith('.part'));
+  await Promise.all(partials.map((name) => rm(path.join(directory, name), { force: true }).catch(() => undefined)));
+  return partials;
+}
+
 let state: UpdateDownloadStatus = {
   status: 'idle',
   receivedBytes: 0,
@@ -214,12 +222,7 @@ export async function startUpdateDownload(
   const fileName = sanitizeUpdateFileName(url.pathname);
   const directory = path.join(dataHome(), 'updates');
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  // 单实例下载：进入新下载前清掉上次崩溃留下的所有 .part，避免永远堆积。
-  const leftovers = await readdir(directory).catch(() => [] as string[]);
-  await Promise.all(
-    leftovers.filter((name) => name.endsWith('.part'))
-      .map((name) => rm(path.join(directory, name), { force: true }).catch(() => undefined)),
-  );
+  await sweepPartialDownloads(directory);
   const destination = path.join(directory, fileName);
   state = {
     status: 'downloading',

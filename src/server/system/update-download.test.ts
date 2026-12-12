@@ -4,7 +4,7 @@ import { access, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isAllowedUpdateUrl, openDownloadedUpdate, pruneUpdateDirectory, sanitizeUpdateFileName, startUpdateDownload, updateDownloadStatus } from './update-download.js';
+import { isAllowedUpdateUrl, openDownloadedUpdate, pruneUpdateDirectory, sanitizeUpdateFileName, startUpdateDownload, sweepPartialDownloads, updateDownloadStatus } from './update-download.js';
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -39,6 +39,20 @@ describe('isAllowedUpdateUrl', () => {
       if (prev === undefined) delete process.env.GIT_FLEET_UPDATE_BASE_URL;
       else process.env.GIT_FLEET_UPDATE_BASE_URL = prev;
     }
+  });
+});
+
+describe('sweepPartialDownloads', () => {
+  it('清掉所有的 .part，但不动已完成的安装包', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'mf-update-sweep-'));
+    temporary.push(dir);
+    await writeFile(path.join(dir, 'a.dmg.part'), 'x');
+    await writeFile(path.join(dir, 'b.exe.part'), 'y');
+    await writeFile(path.join(dir, 'keep.dmg'), 'z');
+    const removed = await sweepPartialDownloads(dir);
+    expect(removed.sort()).toEqual(['a.dmg.part', 'b.exe.part']);
+    await expect(access(path.join(dir, 'a.dmg.part'))).rejects.toThrow();
+    await expect(access(path.join(dir, 'keep.dmg'))).resolves.toBeUndefined();
   });
 });
 
