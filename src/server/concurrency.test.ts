@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSingleFlight, mapWithConcurrency } from './concurrency.js';
+import { createConcurrencyLimiter, createSingleFlight, mapWithConcurrency } from './concurrency.js';
 
 describe('mapWithConcurrency', () => {
   it('保持与输入等长且同序', async () => {
@@ -104,5 +104,32 @@ describe('createSingleFlight', () => {
     const [left, right] = await Promise.all([flight.run('a', () => run(1)), flight.run('b', () => run(2))]);
     expect([left, right]).toEqual([1, 2]);
     expect(runs).toBe(2);
+  });
+});
+
+describe('createConcurrencyLimiter', () => {
+  it('同时执行数不超过上限，结果保持调用顺序', async () => {
+    const limiter = createConcurrencyLimiter(2);
+    let active = 0;
+    let peak = 0;
+    const results = await Promise.all(
+      Array.from({ length: 5 }, (_, index) => limiter.run(async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        active -= 1;
+        return index;
+      })),
+    );
+    expect(peak).toBe(2);
+    expect(results).toEqual([0, 1, 2, 3, 4]);
+    expect(limiter.active).toBe(0);
+    expect(limiter.waiting).toBe(0);
+  });
+
+  it('任务失败也释放空位', async () => {
+    const limiter = createConcurrencyLimiter(1);
+    await expect(limiter.run(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    await expect(limiter.run(async () => 7)).resolves.toBe(7);
   });
 });

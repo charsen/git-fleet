@@ -40,6 +40,47 @@ export function createSingleFlight<K, V>(): SingleFlight<K, V> {
   };
 }
 
+export interface ConcurrencyLimiter {
+  /** 排队执行；超过上限的调用在队列里等空位。 */
+  run<T>(task: () => Promise<T>): Promise<T>;
+  /** 正在执行的任务数（测试与诊断用）。 */
+  readonly active: number;
+  /** 排队等待的任务数（测试与诊断用）。 */
+  readonly waiting: number;
+}
+
+/**
+ * 全局并发闸门：适合「任务由不同入口零散触发，但总量必须受控」的场景。
+ *
+ * `mapWithConcurrency` 只能约束一次批量调用；后台扫描是在每个仓库的 worker 里
+ * 单独发起的，批量限流管不到它们，必须有一层跨调用的闸门。
+ */
+export function createConcurrencyLimiter(limit: number): ConcurrencyLimiter {
+  if (!Number.isInteger(limit) || limit < 1) throw new Error('并发上限必须是正整数');
+  let active = 0;
+  const queue: Array<() => void> = [];
+
+  return {
+    async run<T>(task: () => Promise<T>): Promise<T> {
+      if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
+      active += 1;
+      try {
+        return await task();
+      } finally {
+        active -= 1;
+        // 唤醒一个排队者；它会在自己的 run 里把 active 加回去。
+        queue.shift()?.();
+      }
+    },
+    get active() {
+      return active;
+    },
+    get waiting() {
+      return queue.length;
+    },
+  };
+}
+
 export async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,

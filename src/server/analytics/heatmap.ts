@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { mapWithConcurrency } from '../concurrency.js';
+import { createConcurrencyLimiter, mapWithConcurrency } from '../concurrency.js';
 import type { AnalyticsRepositoryScope, CommitHeatmapData, RepositoriesConfig } from '../../shared/contracts.js';
 import { analyticsRepositoryScopeSchema } from '../../shared/schemas.js';
 import { gitFailureReason } from '../git/failure.js';
@@ -488,6 +488,9 @@ async function readCodeVolume(
  * 不能让后一次直接复用前一次的 promise。同一个键已经在跑就不重复起进程。
  */
 const backgroundVolumeScans = new Map<string, Promise<void>>();
+// 后台扫描也必须过全局闸门：它是在每个仓库的 worker 里零散发起的，
+// 批量限流管不到，58 个仓库会同时拉起 58 个 numstat 进程，反而拖慢首屏。
+const backgroundVolumeLimiter = createConcurrencyLimiter(2);
 
 function scheduleBackgroundVolume(
   cwd: string,
@@ -499,7 +502,7 @@ function scheduleBackgroundVolume(
 ): void {
   const key = `${cwd}\u0000${window.start}`;
   if (backgroundVolumeScans.has(key)) return;
-  const task = (async () => {
+  const task = backgroundVolumeLimiter.run(async () => {
     const volume = await readCodeVolume(cwd, window, previous, refsUnchanged).catch(() => null);
     if (!volume || !signature) return;
     const entry: CachedScan = {
@@ -512,7 +515,7 @@ function scheduleBackgroundVolume(
     };
     storeScan(cwd, entry);
     scheduleScanRecordSave(cwd, entry);
-  })()
+  })
     .catch(() => undefined)
     .finally(() => backgroundVolumeScans.delete(key));
   backgroundVolumeScans.set(key, task);
@@ -601,7 +604,13 @@ async function readRepositoryDaily(
     // 只有真的不可读才带原因：空仓库的 `git log` 也会失败（`ambiguous argument
     // 'HEAD'`），把那句话显示出来只会让人以为仓库坏了。
     const readable = await isGitRepository(cwd);
-    return { ...empty, unreadable: !readable, reason: readable ? null : failure };
+    if (!readable) return { ...empty, unreadable: true, reason: failure };
+    // 空仓库的 `git log` 也会失败（HEAD 无法解析），这是正常的「没提交」；
+    // 但 HEAD 有效却读不出提交（超时、对象损坏）必须报成不可读，
+    // 否则界面的「从未提交」会替一次失败背锅。
+    const hasHead = await runGitText(cwd, ['rev-parse', '--verify', 'HEAD']).then(() => true).catch(() => false);
+    if (!hasHead) return { ...empty, unreadable: false, reason: null };
+    return { ...empty, unreadable: true, reason: failure ?? '读取提交记录失败' };
   }
 
   if (defer) {
@@ -635,6 +644,11 @@ async function readRepositoryDaily(
  * ahead/behind 和 tag 列表，热力图一个都用不上，却要为此多花一倍以上的时间。
  * 仓库是否可用直接由 `git log` 的成败决定，语义还更准。
  */
+/** 查询参数可能是 '1'、'true'、1；`Boolean('false')` 会把显式关闭误判成开启。 */
+function wantsDeferredVolume(value: unknown): boolean {
+  return value === true || value === 1 || value === '1' || value === 'true';
+}
+
 export interface CommitHeatmapOptions {
   /** 统计最近多少周；非法值回落到默认（近一年）。 */
   weeks?: unknown;
@@ -664,17 +678,17 @@ export async function aggregateCommitHeatmap(
   // 键用解析后的起止日期：预设和自定义最终都落到同一对日期上，同一天的两个入口
   // （比如「近一年」与手选 364 天）本来就该共用一次扫描。
   // 键里带上 deferVolume：首屏请求（不等代码量）与完整请求的返回值不同，不能共用一次执行
+  const deferVolume = wantsDeferredVolume(options.deferVolume);
   const flightKey = JSON.stringify([
     range.start,
     range.end,
     repositoryScope,
-    Boolean(options.deferVolume),
+    deferVolume,
     repositories.map((repository) => repository.id),
   ]);
   const running = inFlightScans.get(flightKey);
   if (running) return running;
 
-  const deferVolume = Boolean(options.deferVolume);
   const task = runAggregate(config, repositories, range, repositoryScope, deferVolume).finally(() =>
     inFlightScans.delete(flightKey),
   );
