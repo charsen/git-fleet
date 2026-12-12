@@ -27,9 +27,13 @@ export class BackupStoreError extends Error {
   }
 }
 
-/** 会话 ID 直接当文件名用，因此必须先确认它不会跳出备份目录。 */
+/** 会话 ID 直接当文件名用：只能是单段、无 `..`、长度受限的安全名字。 */
+export function isSafeSessionId(providerSessionId: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(providerSessionId) && !providerSessionId.includes('..');
+}
+
 export function assertSafeSessionId(providerSessionId: string): string {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(providerSessionId) || providerSessionId.includes('..')) {
+  if (!isSafeSessionId(providerSessionId)) {
     throw new BackupStoreError(`会话 ID 无法安全地作为文件名保存：${providerSessionId}`);
   }
   return providerSessionId;

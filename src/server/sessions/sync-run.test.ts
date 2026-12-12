@@ -272,6 +272,19 @@ describe('runSessionSync', () => {
     await expect(access(newPath)).rejects.toThrow();
   });
 
+  it('会话文件名不安全时只跳过那一条，不会中止整次同步', async () => {
+    const a = await makeMachine('a');
+    await writeLocalSession(a, 'good', [line('正常会话')]);
+    const directory = path.dirname(claudeSessionPath(a, 'good'));
+    await writeFile(path.join(directory, 'weird..name.jsonl'), `${line('怪名字')}\n`);
+
+    const result = await runSessionSync(a.options());
+
+    expect(result.backedUp).toBe(1);
+    expect(result.notes.join('\n')).toContain('不能安全');
+    expect(await readBackupTranscript(a.backupPath, 'claude', 'good')).toContain('正常会话');
+  });
+
   it('本机最后一行还没写完时不会用备份整文件覆盖', async () => {
     const a = await makeMachine('a');
     const b = await makeMachine('b');

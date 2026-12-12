@@ -44,6 +44,7 @@ import {
   type BackupRepoOptions,
 } from './backup-repo.js';
 import {
+  isSafeSessionId,
   listBackupSessions,
   readBackupMeta,
   readBackupTranscript,
@@ -462,6 +463,13 @@ async function syncWithinLock(options: SessionSyncOptions): Promise<SessionSyncR
     const largeSessions: number[] = [];
 
     for (const pair of pairs) {
+      // 会话 ID 会直接变成备份仓里的文件名。发现阶段不校验（用户/工具可能留下任意
+      // 名字的 .jsonl），这里只跳过那一条并说明，不能让一个怪文件名中止整次同步。
+      if (!isSafeSessionId(pair.providerSessionId)) {
+        skipped += 1;
+        context.notes.push(`${pair.providerSessionId}：会话 ID 不能安全地作为文件名，这次已跳过`);
+        continue;
+      }
       // 本机文件读不到（权限 / 被占用 / 临时 I/O 错误）时两个方向都不动：
       // 读不出内容就无从比较，任何自动写入都可能覆盖掉本机更新的行。
       // 留一条说明让人知道为什么这次没同步它，而不是静默跳过。
