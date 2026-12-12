@@ -395,7 +395,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .brand-subline a:hover { color: var(--color-brand-hover); text-shadow: 0 0 14px color-mix(in srgb, var(--color-brand) 34%, transparent); }
 .brand-subline a:focus-visible { border-radius: var(--radius-xs); outline-offset: 3px; }
 .workspace-switcher { height: 38px; padding: 0; display: flex; flex: none; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.workspace-switcher button { min-width: 96px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--color-text-muted); border: 0; border-radius: 0; background: transparent; cursor: pointer; font-size: 0.928571rem; transition: color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
+.workspace-switcher button { padding: 0 15px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--color-text-muted); border: 0; border-radius: 0; background: transparent; cursor: pointer; font-size: 0.928571rem; transition: color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
 .workspace-switcher button:hover { color: var(--color-text); }
 .workspace-switcher button.active { color: var(--color-text-strong); background: transparent; box-shadow: inset 0 -2px var(--color-brand); }
 .workspace-switcher button.active svg { color: var(--color-brand); }
@@ -1497,7 +1497,7 @@ button:disabled { cursor: not-allowed; opacity: .48; transform: none !important;
   .brand-lockup { gap: 16px; }
   .brand-logo { width: 164px; }
   .brand-subline { font-size: .714286rem; }
-  .workspace-switcher button { min-width: 84px; padding-inline: 8px; }
+  .workspace-switcher button { padding-inline: 11px; }
 }
 
 /* 761–900px 是真窄的桌面：品牌副标约占 230px，留着就会和图标区叠在一起

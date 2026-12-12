@@ -321,6 +321,8 @@ const defaultLanding = JSON.parse(await ev(`JSON.stringify({
   repos: !!document.querySelector('.repo-table'),
   cards: [...document.querySelectorAll('.activity-card')].map((node) => Math.round(node.getBoundingClientRect().width)),
   width: document.documentElement.clientWidth,
+  navLabels: [...document.querySelectorAll('.workspace-switcher button')].map((node) => node.textContent.trim()),
+  navWidths: [...document.querySelectorAll('.workspace-switcher button')].map((node) => Math.round(node.getBoundingClientRect().width)),
 })`));
 await runGroup(
   '默认落在动态页',
@@ -329,6 +331,8 @@ await runGroup(
   add('首屏就是动态页', landing.activity && !landing.repos, 'activity=' + landing.activity + ' repos=' + landing.repos);
   add('动态页签处于选中态', landing.activityTabActive === 'page', String(landing.activityTabActive));
   add('动态内容撑满窗口宽度', landing.cards.length > 0 && landing.cards.every((width) => width > landing.width - 100), landing.cards.slice(0, 2).join('/') + ' vs ' + landing.width);
+  add('动态排在第一位', landing.navLabels[0] === '动态', landing.navLabels.join('/'));
+  add('页签按文案宽度而非固定宽度', new Set(landing.navWidths).size > 1, landing.navWidths.join('/'));
 `,
 );
 
