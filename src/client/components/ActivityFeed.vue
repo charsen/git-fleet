@@ -502,8 +502,7 @@ function operationIcon(type: ActivityOperationEvent['type']): Component {
 }
 
 .activity-feed {
-  max-width: 880px;
-  margin: 0 auto;
+  /* 动态是宽列表：跟着窗口撑满，不给固定阅读宽度——左右留白由 .workspace 负责 */
   padding: 6px 0 44px;
 }
 

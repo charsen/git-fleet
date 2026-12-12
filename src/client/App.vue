@@ -244,7 +244,8 @@ import { createLatestSave } from './latest-save';
 
 const queryClient = useQueryClient();
 type SessionRelayHandle = { syncSessions: () => void; focusSearch: () => void; focusList: () => void; refresh: () => void };
-const activeWorkspace = ref<'repositories' | 'sessions' | 'activity' | 'analytics'>('repositories');
+/** 默认落在动态页：它是「今天各个仓库发生了什么」的入口，先看再进具体仓库。 */
+const activeWorkspace = ref<'repositories' | 'sessions' | 'activity' | 'analytics'>('activity');
 const sessionRelay = ref<SessionRelayHandle | null>(null);
 const sessionSyncBusy = ref(false);
 const sessionWaitingCount = ref(0);
@@ -639,18 +640,24 @@ async function refreshNewActivity(): Promise<void> {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-watch(activityEnabled, (enabled) => {
-  if (!enabled) {
-    stopActivityPolling();
-    activityHasNew.value = false;
-    return;
-  }
-  startActivityPolling();
-  // 三分钟内的数据直接复用；切走再切回来不该每次都重扫几十个仓库。
-  if (Date.now() - activityLoadedAt > 180_000) void loadActivity(true);
-  // 数据已经过了一分钟就先查一次：切回来能立刻看到「有新动态」，不用干等下一轮轮询。
-  else if (activityLoadedAt > 0 && Date.now() - activityLoadedAt > 60_000) void pollActivityForNew();
-});
+watch(
+  activityEnabled,
+  (enabled) => {
+    if (!enabled) {
+      stopActivityPolling();
+      activityHasNew.value = false;
+      return;
+    }
+    startActivityPolling();
+    // 三分钟内的数据直接复用；切走再切回来不该每次都重扫几十个仓库。
+    if (Date.now() - activityLoadedAt > 180_000) void loadActivity(true);
+    // 数据已经过了一分钟就先查一次：切回来能立刻看到「有新动态」，不用干等下一轮轮询。
+    else if (activityLoadedAt > 0 && Date.now() - activityLoadedAt > 60_000) void pollActivityForNew();
+  },
+  // 动态是默认首屏：不 immediate 的话首帧没有请求，用户会先看到「这段时间还没有动态」，
+  // 点一下刷新才出内容。仓库范围同步从 localStorage 读，不等仓库清单也不会发错范围。
+  { immediate: true },
+);
 
 onBeforeUnmount(stopActivityPolling);
 
@@ -1617,7 +1624,9 @@ watch(
     }
     if (!repositorySetupPrompted) {
       repositorySetupPrompted = true;
-      if (dashboard.repositories.length === 0 && activeWorkspace.value === 'repositories') {
+      // 空舰队没有动态可看：退回仓库舰队并直接引导添加仓库，而不是让首屏是一片空白。
+      if (dashboard.repositories.length === 0) {
+        if (activeWorkspace.value === 'activity') activeWorkspace.value = 'repositories';
         openManage(undefined, 'repositories');
       }
     }

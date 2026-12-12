@@ -309,10 +309,32 @@ await send('Page.enable');
 await send('Runtime.enable');
 await send('Log.enable');
 
-console.log('== 阶段 1：工作台 ==');
+console.log('== 阶段 0：默认落在动态页 ==');
 await setViewport(1440, 950);
 await send('Page.navigate', { url: baseUrl });
 await sleep(3200);
+await shot('00-default-activity.png');
+const defaultLanding = JSON.parse(await ev(`JSON.stringify({
+  activity: !!document.querySelector('.activity-feed'),
+  activityTabActive: [...document.querySelectorAll('.workspace-switcher button')]
+    .find((node) => node.textContent.trim().includes('动态'))?.getAttribute('aria-current'),
+  repos: !!document.querySelector('.repo-table'),
+  cards: [...document.querySelectorAll('.activity-card')].map((node) => Math.round(node.getBoundingClientRect().width)),
+  width: document.documentElement.clientWidth,
+})`));
+await runGroup(
+  '默认落在动态页',
+  `
+  const landing = ${JSON.stringify(defaultLanding)};
+  add('首屏就是动态页', landing.activity && !landing.repos, 'activity=' + landing.activity + ' repos=' + landing.repos);
+  add('动态页签处于选中态', landing.activityTabActive === 'page', String(landing.activityTabActive));
+  add('动态内容撑满窗口宽度', landing.cards.length > 0 && landing.cards.every((width) => width > landing.width - 100), landing.cards.slice(0, 2).join('/') + ' vs ' + landing.width);
+`,
+);
+
+console.log('== 阶段 1：工作台 ==');
+await ev(`(() => { const b = [...document.querySelectorAll('.workspace-switcher button')].find((node) => node.textContent.trim().includes('仓库舰队')); if (b) b.click(); })()`);
+await sleep(900);
 await shot('01-workbench.png');
 
 await runGroup(
@@ -2508,7 +2530,7 @@ await runGroup(
   const narrow = ${JSON.stringify(activityNarrow)};
   add('1024 下无横向溢出', !narrow.overflow, narrow.width + 'px');
   add('四个页签都在一行内', narrow.nav.length === 4 && narrow.nav.every((width) => width > 60), narrow.nav.join('/'));
-  add('卡片跟着收窄到内容宽度', narrow.cards.length === 0 || narrow.cards.every((width) => width <= 972), narrow.cards.slice(0, 3).join('/'));
+  add('卡片撑满内容宽度', narrow.cards.length === 0 || narrow.cards.every((width) => width <= narrow.width && width >= narrow.width - 80), narrow.cards.slice(0, 3).join('/') + ' vs ' + narrow.width);
 `,
 );
 await setViewport(1440, 900);
