@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { artifactExpectation, checkLatestRelease, installId } from './release-feed.js';
+import { artifactExpectation, buildNumber, checkLatestRelease, installId } from './release-feed.js';
 
 const originalBase = process.env.GIT_FLEET_UPDATE_BASE_URL;
 const originalHome = process.env.GIT_FLEET_DATA_HOME;
@@ -45,6 +45,16 @@ afterEach(async () => {
   else process.env.GIT_FLEET_DATA_HOME = originalHome;
 });
 
+describe('buildNumber', () => {
+  it('与打包脚本使用同一公式', () => {
+    expect(buildNumber('0.2.1')).toBe(201);
+    expect(buildNumber('1.2.3')).toBe(10203);
+    expect(buildNumber('v0.4.2')).toBe(402);
+    expect(buildNumber('0.4.2-rc.1')).toBe(402);
+    expect(buildNumber('dev')).toBeNull();
+  });
+});
+
 describe('checkLatestRelease', () => {
   it('maps an available update and sends install identity', async () => {
     const fetcher = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => json(availablePayload()));
@@ -60,6 +70,7 @@ describe('checkLatestRelease', () => {
     expect(request.pathname).toBe('/api/v1/updates/check');
     expect(request.searchParams.get('app')).toBe('moo-git-fleet');
     expect(request.searchParams.get('current_version')).toBe('0.2.0');
+    expect(request.searchParams.get('current_build')).toBe('200');
     expect(request.searchParams.get('channel')).toBe('stable');
 
     const stored = (await readFile(path.join(dataHome, 'install-id'), 'utf8')).trim();

@@ -66,6 +66,20 @@ export async function installId(): Promise<string> {
   return value;
 }
 
+/**
+ * 与服务端/打包脚本一致的构建号：major*10000 + minor*100 + patch。
+ * `scripts/build-macos-app.sh` 用它写 CFBundleVersion；这里让同版本重打的包
+ * 也能被云端识别为「更高构建号」。版本里带预发布后缀时退回纯版本比较。
+ */
+export function buildNumber(version: string): number | null {
+  const parts = version.trim().replace(/^v/i, '').split(/[.+-]/).slice(0, 3);
+  if (parts.length < 2) return null;
+  const numbers = parts.map((part) => Number.parseInt(part, 10));
+  if (numbers.some((value) => !Number.isFinite(value) || value < 0)) return null;
+  const [major = 0, minor = 0, patch = 0] = numbers;
+  return Math.max(1, major * 10_000 + minor * 100 + patch);
+}
+
 function platform(): string {
   if (process.platform === 'darwin') return 'macos';
   if (process.platform === 'win32') return 'windows';
@@ -140,9 +154,11 @@ export async function checkLatestRelease(currentVersion: string): Promise<Releas
     return failure(checkedAt, '更新服务地址配置不正确');
   }
 
+  const build = buildNumber(currentVersion);
   url.search = new URLSearchParams({
     app: 'moo-git-fleet',
     current_version: currentVersion,
+    ...(build !== null ? { current_build: String(build) } : {}),
     platform: platform(),
     arch: process.arch,
     channel: 'stable',
