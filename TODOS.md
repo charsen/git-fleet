@@ -633,3 +633,12 @@
 5. ~~**operationStateLabel 文案**~~：已统一（2026-12-13）到工作台的「等待/执行中/跳过/成功/失败」；动态页删除自己的映射，直接复用 `presentation.ts`，筛选下拉与状态胶囊、读屏文案一致。
 6. ~~**分析：90–180 分钟的晚提交**~~：已按「计入工作段」处理（2026-12-13）。连续工作段门槛从 90 分钟放宽到 180 分钟（`RESTART_GAP_MINUTES`），90–180 分钟的空隙整段计入；达到 180 分钟才切段并补 30 分钟准备时间。热力图说明文案同步更新。
 7. ~~**分析：作者榜截断**~~：已修复（2026-12-13）。服务端改为「提交数前 50 ∪ 代码量前 50」，最多 100 人并仍按提交数返回；客户端切到代码量榜时不会漏掉高代码量、低提交数的作者。
+
+## macOS 原生壳复核待办（2026-12-13）
+
+- **启动归档与运行期轮转语义相反**：启动时把旧日志末尾写进 `.1` 并清空当前文件，运行期把旧内容写进 `.1`；错误弹窗指当前文件，极端情况下会看到空日志。需要连同 `RotatingLogWriterTest` 一起定口径。
+- **Info.plist 源版本仍是 0.1.1/build 1**：构建脚本会覆写，但原生测试把 0.1.1 钉死；直接 `swiftc` 打包会得到旧版本号。建议测试从 plist/package.json 读期望值。
+- **签名身份自动选中但默认不公证**：有 Developer ID 时构建会签名却不公证，且签名模式不打包安装辅助器；这种 DMG 双击会被 Gatekeeper 拦。发版流程需明确 `MOO_FLEET_NOTARIZE=1`，或未公证时仍带 helper。
+- **原生测试缺口**：单实例拒绝、关窗后后端保活、端口被抢后的重试、后端崩溃弹窗均未覆盖；安装 E2E 的 `stop_all_moo_fleet` 同时杀 Swift 与 node，测不出 `stopBackend` 泄漏或 parent-watch 失效。
+- **端口探测 TOCTOU**：`availablePort` 先 bind 再 close，子进程启动前端口可能被抢，当前只弹错退出、不换端口重试。
+- **安装 E2E 需要公证包**：2026-12-13 用「Developer ID 已签名、未公证」的 0.4.2 DMG 跑，预检按设计失败（`The signed distribution DMG has no stapled notarization ticket`）；要跑需 `MOO_FLEET_NOTARIZE=1 MOO_FLEET_NOTARY_PROFILE=moo` 先出公证包。本机 Gatekeeper 关闭，`spctl` 的 accepted 不能当作可分发验证。

@@ -429,6 +429,12 @@ fi
 verify_quarantine_removed "$TEMP_APP"
 verify_moo_fleet_app "$TEMP_APP"
 
+# 第一次运行检查在取锁之前，复制大包可能耗时数秒；用户可能在这段时间里打开旧版。
+# 替换前再确认一次，避免把正在运行的 bundle 挪成备份，留下「旧实例 + 新安装」。
+if any_moo_fleet_app_is_running; then
+  fail "检测到 Moo Fleet 在准备安装期间启动了，请退出后重新执行安装器。"
+fi
+
 if [[ -e "$TARGET_APP" ]]; then
   run_install_command /bin/mv -- "$TARGET_APP" "$BACKUP_APP"
   BACKUP_CREATED=1

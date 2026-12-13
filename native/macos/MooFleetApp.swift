@@ -150,10 +150,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         stopBackend()
     }
 
-    func windowWillClose(_ notification: Notification) {
-        stopBackend()
-    }
-
     /// 关闭按钮只收起窗口：本地服务和工作台继续保持运行，退出仍需显式使用 ⌘Q 或应用菜单。
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         hideMainWindow()
@@ -428,7 +424,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         environment["GIT_FLEET_HOME"] = support.path
         environment["GIT_FLEET_ASSETS_HOME"] = appRoot.path
         environment["GIT_FLEET_LOG_LEVEL"] = "warn"
-        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        // 固定目录前置，保留用户继承的 PATH：miniforge/asdf/nix 等安装的 git 也要能找到。
+        let inheritedPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + inheritedPath
         process.environment = environment
         process.standardOutput = outputPipe
         process.standardError = outputPipe
@@ -471,7 +469,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if process.isRunning {
             process.terminate()
             // 不能无限期 waitUntilExit：后端事件循环卡死时 ⌘Q 会一直 beachball。
-            let deadline = Date().addingTimeInterval(3)
+            // 服务端自己的强制退出宽限是 5 秒；这里留 1 秒余量，避免在 app.close()
+            // 落盘途中 SIGKILL，同时保证卡死时 ⌘Q 仍能结束。
+            let deadline = Date().addingTimeInterval(6)
             while process.isRunning && Date() < deadline {
                 Thread.sleep(forTimeInterval: 0.05)
             }

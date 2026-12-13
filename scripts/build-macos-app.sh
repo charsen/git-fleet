@@ -75,7 +75,9 @@ cleanup_build() {
     unlink "$RELEASE_ROOT/Applications"
   fi
   rm -f "$DMG_BUILD_PATH" "$NODE_ARCHIVE.download" "$APP_NOTARY_ZIP"
-  if [[ "$BUILD_COMPLETED" != "1" && "$NOTARIZE" == "1" ]]; then
+  # 失败时无论是否走公证都要清掉本版本 DMG：否则 ad-hoc/内测构建失败会留下
+  # 一个看起来像正式产物的同版本 DMG，后续 install-e2e 或发版会误用它。
+  if [[ "$BUILD_COMPLETED" != "1" ]]; then
     rm -f "$DMG_PATH"
   fi
   if [[ "$BUILD_LOCK_FD_OPEN" == "1" ]]; then
