@@ -301,7 +301,7 @@ describe('aggregateCommitHeatmap', () => {
     expect(result.summary.unreadable).toEqual({ count: 0, names: [], reason: null });
   });
 
-  it('作者榜最多保留 50 人，且按提交数降序', async () => {
+  it('作者榜按提交数保留 50 人，且按提交数降序', async () => {
     const repository = await makeRepository('authors');
     for (let index = 0; index < 60; index += 1) {
       await commitAt(repository, '2026-06-01T10:00:00+08:00', `c${index}`, `Author ${index}`);
@@ -314,6 +314,23 @@ describe('aggregateCommitHeatmap', () => {
     for (let index = 1; index < result.byAuthor.length; index += 1) {
       expect(result.byAuthor[index].commits).toBeLessThanOrEqual(result.byAuthor[index - 1].commits);
     }
+  });
+
+  it('代码量高但提交数在 50 名外的作者仍会返回，供「代码量」榜使用', async () => {
+    const repository = await makeRepository('authors-volume');
+    // 51 个各 1 次提交的作者：提交数前 50 名必然漏掉其中一人
+    for (let index = 0; index < 51; index += 1) {
+      await commitAt(repository, '2026-06-01T10:00:00+08:00', `c${index}`, `Bulk ${index}`);
+    }
+    // 只提交 1 次、但写了 200 行：提交数垫底，代码量第一
+    await commitLines(repository, '2026-06-01T11:00:00+08:00', 'volume.txt', 200, 'Volume Only');
+
+    const result = await aggregateCommitHeatmap(configOf([repositoryConfig('authors-volume', 'Authors', repository)]));
+
+    expect(result.byAuthor.length).toBeGreaterThan(50);
+    expect(result.byAuthor).toContainEqual(
+      expect.objectContaining({ name: 'Volume Only', additions: 200, commits: 1 }),
+    );
   });
 
   it('同名不同大小写归并成一个人，展示出现最多的写法', async () => {

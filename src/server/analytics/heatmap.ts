@@ -824,11 +824,24 @@ async function runAggregate(
 
   byRepo.sort((a, b) => b.total - a.total || a.repositoryName.localeCompare(b.repositoryName));
 
-  // 作者只保留前 50：前端最多展示 10 个，多传的是纯冗余。
-  // 先滤掉「全历史有过、这个窗口里没有」的人：他们的计数全是 0，只会占位。
-  const byAuthor = resolveAuthors([...authorSamples.values()])
-    .filter((author) => author.commits > 0 || author.additions > 0 || author.deletions > 0)
+  // 前端可以按提交数或代码量排序，只截「提交数前 50」会让高代码量、低提交数的人
+  // 在切到代码量榜时凭空消失。这里取「提交数前 50」与「代码量前 50」的并集（最多 100），
+  // 最终仍按提交数排序返回，客户端再按当前指标重排。
+  const rankedAuthors = resolveAuthors([...authorSamples.values()])
+    .filter((author) => author.commits > 0 || author.additions > 0 || author.deletions > 0);
+  const byCommits = [...rankedAuthors]
+    .sort((left, right) => right.commits - left.commits || left.name.localeCompare(right.name))
     .slice(0, 50);
+  const byVolume = [...rankedAuthors]
+    .sort(
+      (left, right) =>
+        right.additions + right.deletions - (left.additions + left.deletions) ||
+        right.commits - left.commits ||
+        left.name.localeCompare(right.name),
+    )
+    .slice(0, 50);
+  const byAuthor = [...new Set([...byCommits, ...byVolume])]
+    .sort((left, right) => right.commits - left.commits || left.name.localeCompare(right.name));
 
   return {
     repositoryScope,
