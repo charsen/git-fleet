@@ -25,7 +25,6 @@ import {
   commitCountLabel,
   commitRefs,
   groupActivityByDay,
-  operationStateLabel,
   operationTitle,
   operationVerb,
   shortHash,
@@ -33,7 +32,7 @@ import {
 import { copyText } from '../clipboard';
 import { absoluteTime, relativeTime } from '../relative-time';
 import { hasActiveSelectionWithin } from '../click-guard';
-import { formatDuration } from '../presentation';
+import { formatDuration, operationStateLabel } from '../presentation';
 import {
   Activity,
   AlertTriangle,

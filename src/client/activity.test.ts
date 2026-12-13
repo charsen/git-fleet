@@ -10,7 +10,6 @@ import {
   commitRefs,
   groupActivityByDay,
   hasNewActivity,
-  operationStateLabel,
   operationTitle,
   operationVerb,
   shortHash,
@@ -71,12 +70,6 @@ describe('动态文案', () => {
     expect(operationVerb('cherry-pick')).toBe('拣选提交');
     expect(operationVerb('weird' as never)).toBe('weird');
     expect(operationTitle(op())).toBe('在 acme-web 推送');
-  });
-
-  it('状态文案覆盖成功/失败/跳过', () => {
-    expect(operationStateLabel('success')).toBe('成功');
-    expect(operationStateLabel('failed')).toBe('失败');
-    expect(operationStateLabel('skipped')).toBe('已跳过');
   });
 
   it('提交数量与短哈希', () => {

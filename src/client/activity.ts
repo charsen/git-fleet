@@ -78,14 +78,6 @@ export function operationTitle(event: ActivityOperationEvent): string {
   return '在 ' + event.repositoryName + ' ' + operationVerb(event.type);
 }
 
-export function operationStateLabel(state: ActivityOperationEvent['state']): string {
-  if (state === 'success') return '成功';
-  if (state === 'failed') return '失败';
-  if (state === 'skipped') return '已跳过';
-  if (state === 'running') return '进行中';
-  return '排队中';
-}
-
 export function shortHash(hash: string): string {
   return hash.slice(0, 7);
 }
@@ -124,7 +116,7 @@ export function commitRefs(commit: ActivityCommitGroupEvent['commits'][number], 
   return [...commit.tags.map((tag) => 'tag: ' + tag), ...commit.branches].slice(0, limit);
 }
 
-/** 批量操作整体状态；单仓操作沿用 `operationStateLabel`。 */
+/** 批量操作整体状态；单仓操作沿用 presentation 的 `operationStateLabel`（等待/执行中/跳过）。 */
 export function batchStateLabel(state: 'success' | 'failed' | 'partial'): string {
   if (state === 'success') return '成功';
   if (state === 'failed') return '失败';
