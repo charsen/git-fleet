@@ -477,7 +477,9 @@ await runGroup(
   const panels = document.querySelectorAll('.manage-section .manage-panel');
   add('个人信息 2 张面板卡', panels.length === 2, panels.length);
   const fields = document.querySelectorAll('.manage-section .form-field');
-  add('3 个字段', fields.length === 3, fields.length);
+  // AI Commit 模式已移除，个人信息区只剩显示名称与主题两个字段。
+  add('2 个字段', fields.length === 2, fields.length);
+  add('不再显示 AI Commit 模式', !document.querySelector('.manage-section')?.textContent?.includes('AI Commit 模式'), 'ok');
   const input = document.querySelector('.manage-section input[data-dialog-initial], .manage-section .form-field input');
   add('显示名称输入框存在', !!input, input ? input.value : 'none');
   const labels = [...document.querySelectorAll('.manage-section .form-field > span')];
@@ -1574,7 +1576,7 @@ await runGroup(
 
     const note = card.querySelector('.overtime-note');
     const noteText = note ? note.textContent.replace(/\\s+/g, '') : '';
-    add('注脚写明推算口径', noteText.includes('90分钟') && noteText.includes('30分钟准备'), note ? note.textContent.trim().slice(0, 56) : 'missing');
+    add('注脚写明推算口径', noteText.includes('180分钟') && noteText.includes('30分钟准备'), note ? note.textContent.trim().slice(0, 56) : 'missing');
     // 节假日与调休是明确的非目标（见 HANDOFF §14.6）。这句免责不是装饰：
     // 少了它就没人知道白天提交在节假日里是怎么算的，容易被当成考勤数字使用。
     add('注脚声明不含节假日与调休', noteText.includes('不含法定节假日与调休'), note ? note.textContent.trim().slice(-30) : 'missing');
