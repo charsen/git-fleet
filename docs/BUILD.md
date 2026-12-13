@@ -5,6 +5,27 @@ Cloud 发布与本仓身份见 [UPDATE-CHECK.md 的 Cloud 发布](UPDATE-CHECK.m
 cloud 后台上传/发布可用技能 **`moo-cloud-release`**（[SKILL.md](../../../.agents/skills/moo-cloud-release/SKILL.md)，位于 `~/.agents/skills/moo-cloud-release/`）：含只读选择器核验脚本 `scripts/verify-selectors.mjs` 与端到端发版脚本 `scripts/cloud-release.mjs`（登录→建版本→逐件上传 FilePond→保存草稿→发布→逐平台核对），2026-11-13 以 Moo Fleet 0.3.0 实测通过。
 
 
+### 0.4.3 发布构建（2026-12-13）
+
+动态首屏、提交抽屉、更新链路与原生启动收口版本。版本 0.4.3 / build 403。全平台重建：macOS arm64/x64 DMG（Developer ID 签名 + 公证 + staple）、Linux x64/arm64 AppImage+deb、Windows x64/arm64 免安装 exe + setup。
+
+| 平台 | 架构 | 文件 | 大小(B) | SHA-256 |
+| --- | --- | --- | --- | --- |
+| macOS | arm64 | `Moo-Fleet-0.4.3-macos-arm64.dmg` | 46,911,038 | `a6c9f88b9032d87f00ed2da99a9d4471189f0cbff01f07a5e0eb0cb8fb27341c` |
+| macOS | x64 | `Moo-Fleet-0.4.3-macos-x64.dmg` | 49,184,891 | `3ad09e3b90efbff1c04d31422bd20874d56d42c2393b1b645e18e950d022997e` |
+| Linux | x64 | `Moo-Fleet-0.4.3-linux-amd64.deb` | 100,210,928 | `0e030b7b6f6fd341508415455ff9de5270107997f5fd0930d2867ecaa2ba09d9` |
+| Linux | x64 | `Moo-Fleet-0.4.3-linux-x86_64.AppImage` | 99,469,932 | `efd567ee3567872e57597c4f1ff9f0013157be2f2b582e3941c3f3c9af088b11` |
+| Linux | arm64 | `Moo-Fleet-0.4.3-linux-arm64.deb` | 95,220,160 | `5873a6cd883f12284fb5182ae64da0469949279b239346fb6f45e4fb8aeceea6` |
+| Linux | arm64 | `Moo-Fleet-0.4.3-linux-arm64.AppImage` | 93,985,647 | `3b8fa6e280645a6590aaabea9b3ce9d4c09887036b7940d860a169e656358150` |
+| Windows | x64 | `Moo-Fleet-0.4.3-windows-x64-setup.exe` | 113,467,685 | `ae028290ab59401cce5bd99989587570d3189db747e75775613deb858c1d78e5` |
+| Windows | x64 | `Moo-Fleet-0.4.3-windows-x64.exe` | 102,836,309 | `2072eed41c939af1801b07ba8c01446c2a163f9f1050f670e8d25aa2acd66c8d` |
+| Windows | arm64 | `Moo-Fleet-0.4.3-windows-arm64-setup.exe` | 107,818,626 | `c20a4ae2cacf488570129ddb9ad015162bea2f96b722157dd3f21db177d0b02f` |
+| Windows | arm64 | `Moo-Fleet-0.4.3-windows-arm64.exe` | 98,090,950 | `3e7f6f48bedbcf965c9d5c77cd24c5d2be051b37545cffc0176192794808f100` |
+
+- 门禁：`bash scripts/verify-build.sh` 10 件大小/SHA 全过 + macOS 两 DMG spctl accepted + stapler；`npm run verify:feedback` 10 件全部带 Token；`npm run verify:desktop` 通过；`npm run release:verify` 通过。
+- 清单：`release/Moo-Fleet-0.4.3-artifacts.json`、`SHA256SUMS-0.4.3.txt`、`Moo-Fleet-0.4.3-release-notes.md`。
+- cloud：待登记发布；官网：待同步。
+
 ### 0.4.2 发布构建（2026-11-26）
 
 Worktree 工作流与操作反馈版本：Worktree 历史/路径/状态/操作菜单、历史上下文提醒、克隆地址宽度、upstream 首次 Push 提示修复等。版本 0.4.2 / build 402。全平台重建：macOS arm64/x64 DMG（Developer ID 签名 + 公证 + staple）、Linux x64/arm64 AppImage+deb、Windows x64/arm64 免安装 exe + setup。

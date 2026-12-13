@@ -14,17 +14,17 @@ check() {
   echo "OK $file size=$actual_size sha256=$actual_sha"
 }
 
-check release/Moo-Fleet-0.4.2-macos-arm64.dmg 46832129 a1263d0909c09f1cba8ad091821118b29c88dcf69d6899cc0b22395e7efd3244
-check release/Moo-Fleet-0.4.2-macos-x64.dmg 49034526 36126828d5219288b7892e9b4889d1a29b2b33edb81b3c9fa3bfb473a8bb7eec
-check release/desktop/Moo-Fleet-0.4.2-linux-amd64.deb 100055580 fb499d0d4b61b0f8500cfb06b8fc8615adfe064c956daa7d279daa5798b13652
-check release/desktop/Moo-Fleet-0.4.2-linux-x86_64.AppImage 99376554 14a8bb496baf4b30ed4b5a677677794bc1f74ef47d66a61e2f915cbd7e6eb054
-check release/desktop/Moo-Fleet-0.4.2-linux-arm64.deb 95090220 8030402578ef2d8d7a5c35865cd6e3242294d8e119b8e343944f8f0a1cad80bd
-check release/desktop/Moo-Fleet-0.4.2-linux-arm64.AppImage 93879108 d42af78d024dc274443d962a17afeff6694f56aba1dc9fbccb499a3144590354
-check release/desktop/Moo-Fleet-0.4.2-windows-x64-setup.exe 113208339 fb79a6fc7261b8c59457eca6b7ba24232f93a8a9a7c0e2c5e8e9bd7e318bb3b6
-check release/desktop/Moo-Fleet-0.4.2-windows-x64.exe 102779964 62735f68170a6f44682ac010dd173e85537e63de7baae1e21d1000b0f923829a
-check release/desktop/Moo-Fleet-0.4.2-windows-arm64-setup.exe 107744842 c7357fdcc8644a57a4acba6582b7d65a84234ee58092c3b2a141993f5002cd51
-check release/desktop/Moo-Fleet-0.4.2-windows-arm64.exe 97997678 806bcdc4757f431d672e7b6e7a5e683ace2ed8054cb22c3f7ad3e832db5a94fa
-for dmg in release/Moo-Fleet-0.4.2-macos-arm64.dmg release/Moo-Fleet-0.4.2-macos-x64.dmg; do
+check release/Moo-Fleet-0.4.3-macos-arm64.dmg 46911038 a6c9f88b9032d87f00ed2da99a9d4471189f0cbff01f07a5e0eb0cb8fb27341c
+check release/Moo-Fleet-0.4.3-macos-x64.dmg 49184891 3ad09e3b90efbff1c04d31422bd20874d56d42c2393b1b645e18e950d022997e
+check release/desktop/Moo-Fleet-0.4.3-linux-amd64.deb 100210928 0e030b7b6f6fd341508415455ff9de5270107997f5fd0930d2867ecaa2ba09d9
+check release/desktop/Moo-Fleet-0.4.3-linux-x86_64.AppImage 99469932 efd567ee3567872e57597c4f1ff9f0013157be2f2b582e3941c3f3c9af088b11
+check release/desktop/Moo-Fleet-0.4.3-linux-arm64.deb 95220160 5873a6cd883f12284fb5182ae64da0469949279b239346fb6f45e4fb8aeceea6
+check release/desktop/Moo-Fleet-0.4.3-linux-arm64.AppImage 93985647 3b8fa6e280645a6590aaabea9b3ce9d4c09887036b7940d860a169e656358150
+check release/desktop/Moo-Fleet-0.4.3-windows-x64-setup.exe 113467685 ae028290ab59401cce5bd99989587570d3189db747e75775613deb858c1d78e5
+check release/desktop/Moo-Fleet-0.4.3-windows-x64.exe 102836309 2072eed41c939af1801b07ba8c01446c2a163f9f1050f670e8d25aa2acd66c8d
+check release/desktop/Moo-Fleet-0.4.3-windows-arm64-setup.exe 107818626 c20a4ae2cacf488570129ddb9ad015162bea2f96b722157dd3f21db177d0b02f
+check release/desktop/Moo-Fleet-0.4.3-windows-arm64.exe 98090950 3e7f6f48bedbcf965c9d5c77cd24c5d2be051b37545cffc0176192794808f100
+for dmg in release/Moo-Fleet-0.4.3-macos-arm64.dmg release/Moo-Fleet-0.4.3-macos-x64.dmg; do
   spctl -a -vv -t install "$dmg" 2>&1 | grep -q "accepted" || { echo "Gatekeeper 未通过：$dmg" >&2; exit 1; }
   xcrun stapler validate "$dmg" >/dev/null 2>&1 || { echo "公证票据未装订：$dmg" >&2; exit 1; }
   echo "OK notarized + stapled $dmg"
