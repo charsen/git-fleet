@@ -42,29 +42,35 @@ describe('buildSegmentSpans', () => {
     expect(spans[0].end - spans[0].start).toBe(30);
   });
 
-  it('间隔 90 分钟算同一段，91 分钟拆成两段', () => {
+  it('间隔小于 180 分钟算同一段，达到 180 分钟才拆段', () => {
     const same = buildSegmentSpans([at('2026-03-02T19:00:00+08:00'), at('2026-03-02T20:30:00+08:00')]);
     expect(same.segments).toBe(1);
     // 30 分钟准备 + 90 分钟间隔
     expect(same.spans.reduce((sum, span) => sum + span.end - span.start, 0)).toBe(120);
 
-    const apart = buildSegmentSpans([at('2026-03-02T19:00:00+08:00'), at('2026-03-02T20:31:00+08:00')]);
+    const near = buildSegmentSpans([at('2026-03-02T19:00:00+08:00'), at('2026-03-02T20:31:00+08:00')]);
+    expect(near.segments).toBe(1);
+    // 30 分钟准备 + 91 分钟间隔，按新口径整段计入
+    expect(near.spans.reduce((sum, span) => sum + span.end - span.start, 0)).toBe(121);
+
+    const apart = buildSegmentSpans([at('2026-03-02T19:00:00+08:00'), at('2026-03-02T22:00:00+08:00')]);
     expect(apart.segments).toBe(2);
-    // 只补第一段的 30 分钟：中间那 91 分钟不算工作，但也没久到需要重新开工
-    expect(apart.spans.reduce((sum, span) => sum + span.end - span.start, 0)).toBe(30);
+    // 180 分钟整：切段并补第二段的 30 分钟准备
+    expect(apart.spans.reduce((sum, span) => sum + span.end - span.start, 0)).toBe(60);
   });
 
-  it('离开超过 3 小时才重新补准备时间', () => {
+  it('离开达到 3 小时才重新补准备时间，179 分钟仍算连续', () => {
     // 18:00 与 21:00 相隔 180 分钟：够久，算重新开工
     const restarted = buildSegmentSpans([at('2026-03-02T18:00:00+08:00'), at('2026-03-02T21:00:00+08:00')]);
     expect(restarted.segments).toBe(2);
     // 17:30–18:00 + 20:30–21:00
     expect(restarted.spans.reduce((sum, span) => sum + span.end - span.start, 0)).toBe(60);
 
-    // 18:00 与 20:59 相隔 179 分钟：差一分钟就不算离开过
+    // 18:00 与 20:59 相隔 179 分钟：按新口径仍算同一段
     const continuous = buildSegmentSpans([at('2026-03-02T18:00:00+08:00'), at('2026-03-02T20:59:00+08:00')]);
-    expect(continuous.segments).toBe(2);
-    expect(continuous.spans.reduce((sum, span) => sum + span.end - span.start, 0)).toBe(30);
+    expect(continuous.segments).toBe(1);
+    // 30 分钟准备 + 179 分钟间隔
+    expect(continuous.spans.reduce((sum, span) => sum + span.end - span.start, 0)).toBe(209);
   });
 
   it('同一分钟的重复提交不产生零长区间', () => {

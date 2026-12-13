@@ -10,7 +10,6 @@ import {
   MINUTES_PER_WORKDAY,
   RESTART_GAP_MINUTES,
   SEGMENT_CONTEXT_MINUTES,
-  SEGMENT_GAP_MINUTES,
   formatWorkdayWindow,
 } from '../../shared/work-window';
 import {
@@ -1283,7 +1282,7 @@ onBeforeUnmount(() => {
             </li>
           </ul>
           <p class="overtime-note">
-            相邻提交间隔 ≤{{ SEGMENT_GAP_MINUTES }} 分钟算同一工作段；距上一段结束 ≥{{ RESTART_GAP_MINUTES }} 分钟才补
+            相邻提交间隔 <{{ RESTART_GAP_MINUTES }} 分钟算同一工作段并整段计入；达到 {{ RESTART_GAP_MINUTES }} 分钟才切段并补
             {{ SEGMENT_CONTEXT_MINUTES }} 分钟准备时间。跨过午休、且午休内没有提交的那一段不计入任何一档。
             工作日只按周一至周五算，不含法定节假日与调休；按提交时间推算，不等同于考勤。
           </p>

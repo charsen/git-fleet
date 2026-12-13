@@ -5,7 +5,6 @@ import {
   MINUTES_PER_WORKDAY,
   RESTART_GAP_MINUTES,
   SEGMENT_CONTEXT_MINUTES,
-  SEGMENT_GAP_MINUTES,
   WORKDAY_END_MINUTE,
   WORKDAY_START_MINUTE,
   formatMinuteOfDay,
@@ -27,10 +26,9 @@ describe('work-window', () => {
     expect(LUNCH_END_MINUTE).toBeLessThan(WORKDAY_END_MINUTE);
   });
 
-  it('重新开工的门槛比切段门槛宽，否则准备时间会被重复补', () => {
-    // 两个数回答的是不同问题：90 分钟决定「是不是连着干的」，
-    // 180 分钟决定「中间是不是走开过」。相等的话每条 >90 分钟的缝都会补一次 30 分钟。
-    expect(RESTART_GAP_MINUTES).toBeGreaterThan(SEGMENT_GAP_MINUTES);
+  it('连续工作段门槛为 180 分钟，且长于准备时间', () => {
+    // <180 分钟的空隙整段计入工作；>=180 才切段并补 30 分钟准备。
+    expect(RESTART_GAP_MINUTES).toBe(180);
     expect(RESTART_GAP_MINUTES).toBeGreaterThan(SEGMENT_CONTEXT_MINUTES);
   });
 

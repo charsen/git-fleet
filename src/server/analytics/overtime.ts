@@ -5,7 +5,7 @@
  *
  * ## 口径
  *
- * 1. 相邻提交间隔 ≤ 90 分钟，视作同一个连续工作段（中途没断过手）；
+ * 1. 相邻提交间隔 < 180 分钟，视作同一个连续工作段，整段计入工作时长；
  * 2. 每段开工前补 30 分钟准备时间，但只在**重新开工**时补——距上一段结束
  *    ≥ 180 分钟才补（见 `RESTART_GAP_MINUTES`）。一天里被午休、开会切开的三段，
  *    人没离开工位，每段都补一次等于凭空造出 90 分钟；
@@ -50,7 +50,6 @@ import {
   MINUTES_PER_WORKDAY,
   RESTART_GAP_MINUTES,
   SEGMENT_CONTEXT_MINUTES,
-  SEGMENT_GAP_MINUTES,
   WORKDAY_END_MINUTE,
   WORKDAY_START_MINUTE,
 } from '../../shared/work-window.js';
@@ -149,7 +148,7 @@ export function buildSegmentSpans(minutes: number[]): SegmentSpans {
     index += 1;
 
     let cursor = first;
-    while (index < ordered.length && ordered[index] - cursor <= SEGMENT_GAP_MINUTES) {
+    while (index < ordered.length && ordered[index] - cursor < RESTART_GAP_MINUTES) {
       // 同一分钟的重复提交（多仓库同时落盘）间隔为 0，不产生区间
       if (ordered[index] > cursor) {
         spans.push({
