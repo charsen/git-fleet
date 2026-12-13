@@ -117,6 +117,7 @@ prune_old_backups() {
   local -a backups
   local victim
   local removable
+  # 0 表示不保留旧备份（全部清理）；非数字则跳过清理。
   [[ "$BACKUP_RETENTION" == <-> ]] || return 0
   backups=("$APPLICATIONS_DIR/$APP_NAME".backup-*(N/on))
   removable=$(( ${#backups} - BACKUP_RETENTION ))

@@ -523,15 +523,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         backend = nil
     }
 
+    /// 启动阶段失败时换端口再试；返回 true 表示已接管（重试已发起或已弹错）。
+    /// 只在健康检查通过前生效，后端稳定运行后的崩溃仍走原有致命弹窗。
+    @discardableResult
+    private func retryBackendAfterStartupFailure(_ detail: String) -> Bool {
+        guard !isQuitting, !backendReady, backendAttempts < 3 else { return false }
+        appendBackendLog("\(detail)；换端口重试（第 \(backendAttempts + 1) 次）")
+        stopBackend()
+        do {
+            try launchBackend()
+        } catch {
+            presentFatalError(error.localizedDescription)
+        }
+        return true
+    }
+
     private func waitForBackend(port: Int, generation: Int, attemptsRemaining: Int) {
         // 换端口重试后，旧端口的轮询不能继续跑，更不能把新后端的启动判成超时。
         guard generation == backendGeneration else { return }
         if let deadline = backendDeadline, Date() > deadline {
+            if retryBackendAfterStartupFailure("本地服务启动超时") { return }
             presentFatalError("本地服务启动超时，请查看 \(backendLogURL?.path ?? "应用日志")")
             return
         }
         guard attemptsRemaining > 0 else {
             let detail = backendFailureMessage ?? "本地服务启动超时"
+            if retryBackendAfterStartupFailure(detail) { return }
             presentFatalError("\(detail)，请查看 \(backendLogURL?.path ?? "应用日志")")
             return
         }

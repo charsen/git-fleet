@@ -195,7 +195,7 @@ find "$TEST_APPLICATIONS" -maxdepth 1 -type d -name 'Moo Fleet.app.backup-2026*'
 [[ -d "$TEST_INSTALLED_APP" ]]
 /usr/bin/codesign --verify --deep --strict "$TEST_INSTALLED_APP"
 
-# 保留份数设为 0 时不清理，避免误配置把备份全删光。
+# 取一个很大的保留份数，验证「备份远少于上限时一份都不删」；0 的语义是全部清理。
 BEFORE_ZERO=$(find "$TEST_APPLICATIONS" -maxdepth 1 -type d -name 'Moo Fleet.app.backup-*' | wc -l | tr -d ' ')
 MOO_FLEET_INSTALL_HELPER_TEST_MODE=1 \
   MOO_FLEET_INSTALL_HELPER_APPLICATIONS_DIR="$TEST_APPLICATIONS" \

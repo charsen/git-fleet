@@ -636,6 +636,6 @@
 
 ## macOS 原生壳复核待办（2026-12-13）
 
-- **原生测试缺口**：单实例拒绝、关窗后后端保活、端口被抢后的重试、后端崩溃弹窗均未覆盖；安装 E2E 的 `stop_all_moo_fleet` 同时杀 Swift 与 node，测不出 `stopBackend` 泄漏或 parent-watch 失效。
+- **原生测试缺口**：单实例拒绝、关窗后后端保活、端口重试（已实现，未自动化）、后端崩溃弹窗均未覆盖；安装 E2E 的 `stop_all_moo_fleet` 同时杀 Swift 与 node，测不出 `stopBackend` 泄漏或 parent-watch 失效。
 - **公证包验收**：本机 Gatekeeper 关闭，`spctl` 的 accepted 不能当作可分发验证；要验证公证链路需 `MOO_FLEET_NOTARIZE=1 MOO_FLEET_NOTARY_PROFILE=moo` 出包后跑安装 E2E（公证包不带 helper，走 drag 路径，预检会校验 stapler 票据）。
 - **签名但未公证的包**现在仍带内测 helper（2026-12-13），可自助清隔离；公证包仍不带 helper。
