@@ -75,7 +75,9 @@ export const profileConfigSchema = z.object({
     locale: z.enum(['zh-CN', 'en-US']),
     theme: darkThemeSchema,
     preferredCommitLanguage: z.enum(['zh-CN', 'en-US']),
-    aiCommitMode: z.enum(['review', 'auto-commit']),
+    // 旧配置可能写过 auto-commit；该模式已移除，读取时一次性回落到「生成后确认」，
+    // 避免历史 profile 因枚举收窄而整份解析失败。
+    aiCommitMode: z.preprocess((value) => (value === 'auto-commit' ? 'review' : value), z.literal('review')),
     autoFetchIntervalMinutes: z.union([
       z.literal(0),
       z.literal(15),
@@ -512,11 +514,6 @@ export const commitRequestSchema = z.object({
 
 export const commitSuggestionRequestSchema = z.object({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-});
-
-export const autoCommitRequestSchema = z.object({
-  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-  pushAfterCommit: z.boolean().default(false),
 });
 
 export const batchRequestSchema = z.object({

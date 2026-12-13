@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { darkThemes, defaultDarkTheme, maxPushBranchSelection, maxStashFileSelection } from './contracts.js';
 import {
   addRootSchema,
-  autoCommitRequestSchema,
   batchRequestSchema,
   commitRequestSchema,
   commitPageQuerySchema,
@@ -42,7 +41,7 @@ describe('profileConfigSchema', () => {
       },
       gitIdentity: { source: 'git-config' },
     });
-
+    expect(profile.profile.aiCommitMode).toBe('review');
     expect(profile.profile.autoFetchIntervalMinutes).toBe(0);
     expect(profile.profile.viewPreferences).toEqual({
       repositorySort: 'activity',
@@ -50,6 +49,22 @@ describe('profileConfigSchema', () => {
       repositoryGroup: null,
       batchScope: 'visible',
     });
+  });
+
+  it('把已移除的 auto-commit 模式回落为 review', () => {
+    const parsed = profileConfigSchema.parse({
+      version: 1,
+      profile: {
+        displayName: 'Developer',
+        avatar: null,
+        locale: 'zh-CN',
+        theme: 'fleet-blue',
+        preferredCommitLanguage: 'zh-CN',
+        aiCommitMode: 'auto-commit',
+      },
+      gitIdentity: { source: 'git-config' },
+    });
+    expect(parsed.profile.aiCommitMode).toBe('review');
   });
 
   it('migrates the retired moon theme to the default and accepts every current theme', () => {
@@ -119,7 +134,6 @@ describe('commit request schemas', () => {
     const fingerprint = 'a'.repeat(64);
     expect(commitRequestSchema.parse({ message: 'feat: test', fingerprint }).pushAfterCommit).toBe(false);
     expect(commitSuggestionRequestSchema.parse({ fingerprint })).toEqual({ fingerprint });
-    expect(autoCommitRequestSchema.parse({ fingerprint }).pushAfterCommit).toBe(false);
     expect(commitRequestSchema.parse({ message: 'feat: test', fingerprint, pushAfterCommit: true }).pushAfterCommit).toBe(true);
   });
 });

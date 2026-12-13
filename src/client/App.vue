@@ -162,7 +162,6 @@ import {
   upstreamCandidateReason,
 } from './presentation';
 import {
-  aiCommitModeOptions,
   aiCommitPolicyOptions,
   commitLanguageOptions,
   operationStateOptions,
@@ -2191,10 +2190,6 @@ const interfaceFontSizeModel = computed<string | number>({
   set: value => { const size = Number(value); if (Number.isInteger(size) && size >= 12 && size <= 16) interfaceFontSize.value = size; },
 });
 
-const aiCommitModeModel = computed<string | number>({
-  get: () => profileForm.aiCommitMode,
-  set: (value) => { profileForm.aiCommitMode = value as typeof profileForm.aiCommitMode; },
-});
 
 const autoFetchIntervalOptions = computed<SelectMenuOption[]>(() =>
   autoFetchIntervals.map((interval) => ({ value: interval, label: autoFetchIntervalLabel(interval) })),
@@ -7976,7 +7971,7 @@ onBeforeUnmount(() => {
         </button>
         <div class="command-meta">
           <span class="scan-meta" :data-scanning="query.isFetching.value" aria-live="polite" title="页面每 15 秒自动扫描一次；并发刷新会合并为同一次 Git 扫描"><Clock3 :size="14" />{{ scanStatusLabel }}</span>
-          <span><Bot :size="14" />AI {{ query.data.value?.ai.configured ? query.data.value.ai.provider.toUpperCase() : 'LOCAL' }} · {{ profileForm.aiCommitMode === 'auto-commit' ? 'AUTO' : 'REVIEW' }}</span>
+          <span><Bot :size="14" />AI {{ query.data.value?.ai.configured ? query.data.value.ai.provider.toUpperCase() : 'LOCAL' }}</span>
         </div>
       </section>
 
@@ -9125,7 +9120,6 @@ onBeforeUnmount(() => {
                   <div class="manage-panel-head"><strong>提交约定</strong><small>决定 Commit 文案的语言与生成方式</small></div>
                   <div class="manage-field-pair">
                     <label class="form-field"><span>Commit 语言</span><SelectMenu v-model="commitLanguageModel" :options="commitLanguageOptions" aria-label="Commit 语言" class="select-menu--field" /></label>
-                    <label class="form-field"><span>AI Commit 模式</span><SelectMenu v-model="aiCommitModeModel" :options="aiCommitModeOptions" aria-label="AI Commit 模式" class="select-menu--field" /></label>
                   </div>
                 </div>
               </section>

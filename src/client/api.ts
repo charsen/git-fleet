@@ -790,11 +790,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ message, fingerprint, pushAfterCommit }),
     }),
-  autoCommit: (id: string, fingerprint: string, pushAfterCommit = false) =>
-    request<{ operation: { message: string; state: string }; pushOperation: { message: string; state: string } | null; message: string }>(repoPath(id, '/commit/auto'), {
-      method: 'POST',
-      body: JSON.stringify({ fingerprint, pushAfterCommit }),
-    }),
   lastCommit: (id: string) =>
     request<LastCommitSnapshot>(repoPath(id, '/commit/last')),
   amendCommit: (id: string, input: { message: string; fingerprint: string }) =>

@@ -394,43 +394,6 @@ describe('Moo Fleet API workflow', () => {
       await git(repositoryPath, ['reset', '--', 'late-during-ai.txt']);
       await rm(path.join(repositoryPath, 'late-during-ai.txt'));
 
-      let markAutoFetchStarted: (() => void) | undefined;
-      let releaseAutoFetch: (() => void) | undefined;
-      const autoFetchStarted = new Promise<void>((resolve) => { markAutoFetchStarted = resolve; });
-      const autoFetchReleased = new Promise<void>((resolve) => { releaseAutoFetch = resolve; });
-      vi.stubGlobal('fetch', vi.fn(async () => {
-        markAutoFetchStarted?.();
-        await autoFetchReleased;
-        return new Response(
-          JSON.stringify({
-            choices: [{ message: { content: JSON.stringify({
-              type: 'test',
-              scope: 'api',
-              subject: 'test: 验证自动提交快照',
-              body: [],
-              summary: '验证自动提交绑定 staged 快照',
-            }) } }],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }));
-      const autoCommitDuringIndexChange = jsonRequest<{ error: string }>(
-        app,
-        {
-          method: 'POST',
-          url: `/api/repositories/${repositoryId}/commit/auto`,
-          payload: { fingerprint: preview.body.fingerprint, pushAfterCommit: false },
-        },
-        token,
-      );
-      await autoFetchStarted;
-      await writeFile(path.join(repositoryPath, 'late-during-auto.txt'), 'staged while auto Commit is generating\n');
-      await git(repositoryPath, ['add', 'late-during-auto.txt']);
-      releaseAutoFetch?.();
-      await expect(autoCommitDuringIndexChange).resolves.toMatchObject({ statusCode: 409 });
-      expect(await git(repositoryPath, ['rev-list', '--count', 'HEAD'])).toBe('1');
-      await git(repositoryPath, ['reset', '--', 'late-during-auto.txt']);
-      await rm(path.join(repositoryPath, 'late-during-auto.txt'));
       vi.stubEnv('GIT_FLEET_AI_ENABLED', 'false');
       vi.stubEnv('GIT_FLEET_AI_API_KEY', '');
       vi.unstubAllGlobals();

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OperationState, OperationType, RepositorySortMode } from '../shared/contracts';
 import {
-  aiCommitModeOptions,
   aiCommitPolicyOptions,
   commitLanguageOptions,
   operationStateOptions,
@@ -58,7 +57,6 @@ const optionGroups: Array<[string, SelectMenuOption[]]> = [
   ['operationTypeOptions', operationTypeOptions],
   ['operationStateOptions', operationStateOptions],
   ['commitLanguageOptions', commitLanguageOptions],
-  ['aiCommitModeOptions', aiCommitModeOptions],
   ['aiCommitPolicyOptions', aiCommitPolicyOptions],
 ];
 

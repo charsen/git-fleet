@@ -63,11 +63,6 @@ export const commitLanguageOptions: SelectMenuOption[] = [
   { value: 'en-US', label: 'English' },
 ];
 
-export const aiCommitModeOptions: SelectMenuOption[] = [
-  { value: 'review', label: '生成后确认' },
-  { value: 'auto-commit', label: '一键生成并提交' },
-];
-
 export const aiCommitPolicyOptions: SelectMenuOption[] = [
   { value: 'disabled', label: '禁用远端 AI · 仅本地规则' },
   { value: 'stat-only', label: '仅发送统计 · 不发送 Patch' },

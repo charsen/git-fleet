@@ -31,7 +31,6 @@ import {
   applyStashSchema,
   applyHunksSchema,
   assumeUnchangedSchema,
-  autoCommitRequestSchema,
   batchMergeBranchesPlanRequestSchema,
   batchPullBranchesPlanRequestSchema,
   batchPushBranchesPlanRequestSchema,
@@ -2344,31 +2343,6 @@ export async function buildApp() {
       };
     });
   });
-  app.post('/api/repositories/:id/commit/auto', async (request) => {
-    const id = (request.params as { id: string }).id;
-    const input = autoCommitRequestSchema.parse(request.body);
-    const { config, repository, absolutePath } = await managedRepository(id);
-    if (!repository.capabilities.commit) throw safetyBlockedError('仓库配置禁止 Commit');
-    return commitWithOptionalPush(config, repository, absolutePath, input.pushAfterCommit, async () => {
-      const [preview, profile] = await Promise.all([commitPreview(absolutePath), loadProfile()]);
-      if (preview.fingerprint !== input.fingerprint) throw conflictError('暂存区已变化，请重新预览');
-      const suggestion = await suggestCommit(
-        absolutePath,
-        repository,
-        preview,
-        profile.profile.preferredCommitLanguage,
-      );
-      const commit = await commitStaged(absolutePath, suggestion.message, preview.fingerprint);
-      const status = await scanRepository(config, repository);
-      return {
-        result: { ...commit, status, suggestion },
-        message: commit.treeMatches
-          ? `${suggestion.source === 'local' ? '本地规则' : 'AI'} Commit ${commit.hash.slice(0, 7)} 完成`
-          : `⚠ ${suggestion.source === 'local' ? '本地规则' : 'AI'} Commit ${commit.hash.slice(0, 7)} 完成，但 Git hook 改变了预览内容，请立即检查`,
-      };
-    });
-  });
-
   const clientRoot = resolveClientRoot();
   try {
     await access(clientRoot);

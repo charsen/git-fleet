@@ -15,7 +15,8 @@ export const darkThemes = ['fleet-blue', 'mooeen', 'dark-modern', 'monokai', 'da
 export type DarkTheme = typeof darkThemes[number];
 export const defaultDarkTheme: DarkTheme = 'fleet-blue';
 
-export type AiCommitMode = 'review' | 'auto-commit';
+/** AI Commit 只有「先生成、再确认」一条路径；auto 模式已移除。 */
+export type AiCommitMode = 'review';
 export type AiCommitRepositoryPolicy = 'disabled' | 'stat-only' | 'redacted-patch';
 export type RepositorySortMode = 'activity' | 'name' | 'group' | 'commit' | 'fetch';
 export type RepositoryFilterMode = 'all' | 'today' | 'attention' | 'dirty' | 'ahead' | 'behind' | 'stale';
