@@ -225,7 +225,9 @@ wait_for_app_health() {
   local port=""
   local attempt
 
-  for attempt in {1..120}; do
+  # 启动失败时外壳会停掉卡住的后端（最多 6 秒）并换端口重试，三次预算约 36 秒；
+  # 120 × 0.25 秒（30 秒）会在第二次健康检查完成前就判失败。这里给到 60 秒。
+  for attempt in {1..240}; do
     swift_pid=$(find_exact_pid "$swift_command")
     node_pid=$(find_exact_pid "$node_command")
     if [[ -z "$swift_pid" || -z "$node_pid" ]]; then
