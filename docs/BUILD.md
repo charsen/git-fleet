@@ -24,7 +24,8 @@ cloud 后台上传/发布可用技能 **`moo-cloud-release`**（[SKILL.md](../..
 
 - 门禁：`bash scripts/verify-build.sh` 10 件大小/SHA 全过 + macOS 两 DMG spctl accepted + stapler；`npm run verify:feedback` 10 件全部带 Token；`npm run verify:desktop` 通过；`npm run release:verify` 通过。
 - 清单：`release/Moo-Fleet-0.4.3-artifacts.json`、`SHA256SUMS-0.4.3.txt`、`Moo-Fleet-0.4.3-release-notes.md`。
-- cloud：待登记发布；官网：待同步。
+- cloud：版本 id `125634408333864960`，八件全部七牛直传并发布；macOS arm64/x64、Linux AppImage x64/arm64、Windows exe x64/arm64 六平台 `updates/check` 的 version/build/size/sha256 与本地逐字节一致，deb 也已在版本包清单中核对。
+- 官网：`mooeen-com/public/fleet/` 已同步版本、文件名、体积、SHA-256 与八条 cloud 地址；提交 `af49c39` 已推送 Gitee `origin/main`，线上部署待站点流程执行（当前线上仍为 0.4.2）。
 
 ### 0.4.2 发布构建（2026-11-26）
 
