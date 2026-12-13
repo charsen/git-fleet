@@ -31,8 +31,8 @@ struct RotatingLogWriterTest {
         try Data("0123456789ABC".utf8).write(to: startupLog)
         let startupWriter = try RotatingLogWriter(fileURL: startupLog, maxBytes: 10)
         startupWriter.close()
-        try require(contents(of: startupLog) == "", "旧版超大日志轮转后当前文件应为空")
-        try require(contents(of: URL(fileURLWithPath: startupLog.path + ".1")) == "3456789ABC", "应只保留旧日志末尾一个分片")
+        try require(contents(of: startupLog) == "3456789ABC", "启动时应把最新内容留在当前文件")
+        try require(contents(of: URL(fileURLWithPath: startupLog.path + ".1")) == "012", "更早的内容应放进 .1，且不超过一个分片")
 
         let runtimeLog = root.appendingPathComponent("runtime.log")
         let firstWriter = try RotatingLogWriter(fileURL: runtimeLog, maxBytes: 10)

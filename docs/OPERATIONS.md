@@ -186,7 +186,7 @@ npm run build:mac:all   # Apple Silicon + Rosetta 上顺序构建两种架构
 MOO_FLEET_NOTARIZE=1 MOO_FLEET_NOTARY_PROFILE=moo npm run build:mac
 ```
 
-`MOO_FLEET_NOTARY_PROFILE` 没有默认值，开公证时必须显式给。不开 `MOO_FLEET_NOTARIZE=1` 时只签名不公证，得到的是能自己装、但不能公开分发的包。Intel 包换 `npm run build:mac:x64`，两种架构顺序构建用 `npm run build:mac:all`。签名构建默认不携带内测辅助安装文件。
+`MOO_FLEET_NOTARY_PROFILE` 没有默认值，开公证时必须显式给。不开 `MOO_FLEET_NOTARIZE=1` 时只签名不公证，得到的是能自己装、但不能公开分发的包。Intel 包换 `npm run build:mac:x64`，两种架构顺序构建用 `npm run build:mac:all`。只有**已公证**的分发包省略内测辅助安装文件；签名但未公证的包仍带 helper，避免用户被 Gatekeeper 拦住又没有自助入口。
 
 #### 脚本的执行顺序
 

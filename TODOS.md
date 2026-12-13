@@ -636,9 +636,6 @@
 
 ## macOS 原生壳复核待办（2026-12-13）
 
-- **启动归档与运行期轮转语义相反**：启动时把旧日志末尾写进 `.1` 并清空当前文件，运行期把旧内容写进 `.1`；错误弹窗指当前文件，极端情况下会看到空日志。需要连同 `RotatingLogWriterTest` 一起定口径。
-- **Info.plist 源版本仍是 0.1.1/build 1**：构建脚本会覆写，但原生测试把 0.1.1 钉死；直接 `swiftc` 打包会得到旧版本号。建议测试从 plist/package.json 读期望值。
-- **签名身份自动选中但默认不公证**：有 Developer ID 时构建会签名却不公证，且签名模式不打包安装辅助器；这种 DMG 双击会被 Gatekeeper 拦。发版流程需明确 `MOO_FLEET_NOTARIZE=1`，或未公证时仍带 helper。
 - **原生测试缺口**：单实例拒绝、关窗后后端保活、端口被抢后的重试、后端崩溃弹窗均未覆盖；安装 E2E 的 `stop_all_moo_fleet` 同时杀 Swift 与 node，测不出 `stopBackend` 泄漏或 parent-watch 失效。
-- **端口探测 TOCTOU**：`availablePort` 先 bind 再 close，子进程启动前端口可能被抢，当前只弹错退出、不换端口重试。
-- **安装 E2E 需要公证包**：2026-12-13 用「Developer ID 已签名、未公证」的 0.4.2 DMG 跑，预检按设计失败（`The signed distribution DMG has no stapled notarization ticket`）；要跑需 `MOO_FLEET_NOTARIZE=1 MOO_FLEET_NOTARY_PROFILE=moo` 先出公证包。本机 Gatekeeper 关闭，`spctl` 的 accepted 不能当作可分发验证。
+- **公证包验收**：本机 Gatekeeper 关闭，`spctl` 的 accepted 不能当作可分发验证；要验证公证链路需 `MOO_FLEET_NOTARIZE=1 MOO_FLEET_NOTARY_PROFILE=moo` 出包后跑安装 E2E（公证包不带 helper，走 drag 路径，预检会校验 stapler 票据）。
+- **签名但未公证的包**现在仍带内测 helper（2026-12-13），可自助清隔离；公证包仍不带 helper。

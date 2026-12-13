@@ -56,8 +56,8 @@ final class RotatingLogWriter {
         let manager = FileManager.default
         if manager.fileExists(atPath: fileURL.path) {
             let size = try fileSize(at: fileURL)
-            if size >= maxBytes {
-                try archiveExistingLog(size: size)
+            if size > maxBytes {
+                try trimOversizedLog(size: size)
             }
         }
         try createSecureFileIfNeeded(at: fileURL)
@@ -66,20 +66,21 @@ final class RotatingLogWriter {
         fileHandle = handle
     }
 
-    private func archiveExistingLog(size: UInt64) throws {
-        let manager = FileManager.default
-        try removeIfPresent(archiveURL)
-        if size == maxBytes {
-            try manager.moveItem(at: fileURL, to: archiveURL)
-        } else {
-            let source = try FileHandle(forReadingFrom: fileURL)
-            defer { try? source.close() }
-            try source.seek(toOffset: size - maxBytes)
-            let tail = try source.readToEnd() ?? Data()
-            try tail.write(to: archiveURL, options: .atomic)
-            try manager.removeItem(at: fileURL)
-        }
+    /// 旧日志超过上限时，把**最新**的 maxBytes 留在当前文件、把更早的部分放进 .1。
+    ///
+    /// 错误弹窗指向当前文件，如果启动时把最新内容挪进 .1、当前留空，崩溃现场就会
+    /// 出现在用户看不到的那个文件里；这与运行期轮转（当前文件始终是最新写入）也矛盾。
+    private func trimOversizedLog(size: UInt64) throws {
+        let data = try Data(contentsOf: fileURL)
+        let keep = Int(maxBytes)
+        guard data.count > keep else { return }
+        let split = data.count - keep
+        // .1 也最多保留一个分片，避免旧日志特别大时归档无限膨胀。
+        let older = data.prefix(split).suffix(keep)
+        let newer = data.suffix(keep)
+        try Data(older).write(to: archiveURL, options: .atomic)
         try securePermissions(at: archiveURL)
+        try Data(newer).write(to: fileURL, options: .atomic)
     }
 
     private func writeSynchronously(_ data: Data) throws {

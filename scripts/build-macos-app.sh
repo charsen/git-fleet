@@ -407,7 +407,9 @@ if [[ "$NOTARIZE" == "1" ]]; then
 fi
 
 rm -f "$DMG_BUILD_PATH"
-if [[ -z "$SIGNING_IDENTITY" ]]; then
+# 只有「已公证、可直接拖拽安装」的分发包才省略 helper；Developer ID 已签名但未公证
+# 的包仍带 helper，否则用户双击会被 Gatekeeper 拦，又没有清隔离属性的自助入口。
+if [[ "$NOTARIZE" != "1" ]]; then
   cp "$INTERNAL_INSTALL_HELPER_SOURCE" "$INTERNAL_INSTALL_HELPER_PATH"
   # 说明文件首行带版本号。这里按 package.json 覆写，避免升版本时漏改
   # （安装 E2E 会逐字校验这一行，写错了整轮打包等于白做）。
@@ -419,7 +421,7 @@ if [[ -z "$SIGNING_IDENTITY" ]]; then
   chmod 644 "$INTERNAL_INSTALL_README_PATH"
   print "Internal install files: included ($INTERNAL_INSTALL_HELPER_NAME, $INTERNAL_INSTALL_README_NAME)"
 else
-  print "Internal install files: omitted from signed distribution"
+  print "Internal install files: omitted from notarized distribution"
 fi
 ln -s /Applications "$RELEASE_ROOT/Applications"
 create_disk_image

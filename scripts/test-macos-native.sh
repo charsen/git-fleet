@@ -18,6 +18,8 @@ case "$MAC_ARCH" in
     ;;
 esac
 TEST_ROOT=$(mktemp -d /tmp/moo-fleet-native-tests.XXXXXX)
+PACKAGE_VERSION=$(node -p "require('./package.json').version")
+PACKAGE_BUILD=$(node -p "const [major = 0, minor = 0, patch = 0] = require('./package.json').version.split('.').map((part) => Number.parseInt(part, 10) || 0); Math.max(1, major * 10000 + minor * 100 + patch)")
 INSTALL_HELPER="$PROJECT_ROOT/scripts/macos-internal-install-helper.command"
 APP_ICON_PNG="$PROJECT_ROOT/native/macos/MooFleetAppIcon.png"
 APP_ICON_ALPHA_CHECK="$PROJECT_ROOT/native/macos/AppIconAlphaCheck.swift"
@@ -82,6 +84,15 @@ TEST_HELPER="$TEST_VOLUME/install.command"
 mkdir -p "$TEST_SOURCE_APP/Contents/MacOS" "$TEST_SOURCE_APP/Contents/Resources" "$TEST_APPLICATIONS"
 cp "$INSTALL_HELPER" "$TEST_HELPER"
 cp "$PROJECT_ROOT/native/macos/Info.plist" "$TEST_SOURCE_APP/Contents/Info.plist"
+# 源 plist 必须和 package.json 同步；构建脚本会覆写，但直接 swiftc/测试夹具用的就是它。
+[[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$TEST_SOURCE_APP/Contents/Info.plist")" == "$PACKAGE_VERSION" ]] || {
+  print -u2 "Info.plist version does not match package.json ($PACKAGE_VERSION)."
+  exit 1
+}
+[[ "$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$TEST_SOURCE_APP/Contents/Info.plist")" == "$PACKAGE_BUILD" ]] || {
+  print -u2 "Info.plist build version does not match package.json ($PACKAGE_BUILD)."
+  exit 1
+}
 cp /usr/bin/true "$TEST_SOURCE_APP/Contents/MacOS/MooFleet"
 cp "$PROJECT_ROOT/public/logo-dark.png" "$TEST_SOURCE_APP/Contents/Resources/readonly-logo.png"
 chmod 755 "$TEST_SOURCE_APP/Contents/MacOS/MooFleet"
@@ -107,9 +118,9 @@ FIRST_INSTALL_OUTPUT=$(MOO_FLEET_INSTALL_HELPER_TEST_MODE=1 \
   MOO_FLEET_INSTALL_HELPER_SKIP_OPEN=1 \
   zsh "$TEST_HELPER")
 print "$FIRST_INSTALL_OUTPUT"
-[[ "$FIRST_INSTALL_OUTPUT" == *"准备安装：Moo Fleet 0.1.1（build 1）"* ]]
+[[ "$FIRST_INSTALL_OUTPUT" == *"准备安装：Moo Fleet $PACKAGE_VERSION（build $PACKAGE_BUILD）"* ]]
 [[ "$FIRST_INSTALL_OUTPUT" == *"当前安装：未找到，将执行首次安装。"* ]]
-[[ "$FIRST_INSTALL_OUTPUT" == *"安装完成：Moo Fleet 0.1.1（build 1）"* ]]
+[[ "$FIRST_INSTALL_OUTPUT" == *"安装完成：Moo Fleet $PACKAGE_VERSION（build $PACKAGE_BUILD）"* ]]
 
 TEST_INSTALLED_APP="$TEST_APPLICATIONS/Moo Fleet.app"
 [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$TEST_INSTALLED_APP/Contents/Info.plist")" == "com.mooeen.fleet" ]]
@@ -135,8 +146,8 @@ REINSTALL_OUTPUT=$(MOO_FLEET_INSTALL_HELPER_TEST_MODE=1 \
   MOO_FLEET_INSTALL_HELPER_SKIP_OPEN=1 \
   zsh "$TEST_HELPER")
 print "$REINSTALL_OUTPUT"
-[[ "$REINSTALL_OUTPUT" == *"准备安装：Moo Fleet 0.1.1（build 1）"* ]]
-[[ "$REINSTALL_OUTPUT" == *"当前安装：Moo Fleet 0.1.1（build 1）"* ]]
+[[ "$REINSTALL_OUTPUT" == *"准备安装：Moo Fleet $PACKAGE_VERSION（build $PACKAGE_BUILD）"* ]]
+[[ "$REINSTALL_OUTPUT" == *"当前安装：Moo Fleet $PACKAGE_VERSION（build $PACKAGE_BUILD）"* ]]
 
 BACKUP_COUNT=$(find "$TEST_APPLICATIONS" -maxdepth 1 -type d -name 'Moo Fleet.app.backup-*' | wc -l | tr -d ' ')
 [[ "$BACKUP_COUNT" == "1" ]]

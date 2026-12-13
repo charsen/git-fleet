@@ -65,6 +65,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var presentingFatalError = false
     /// 启动健康检查的总时限：单次 2 秒超时 × 80 次不能变成几分钟。
     private var backendDeadline: Date?
+    /// 后端是否已经通过 /api/health；未就绪就退出时允许换端口重试。
+    private var backendReady = false
+    private var backendAttempts = 0
+    /// 每次 launchBackend 递增；旧的健康轮询回调发现代际变化后安静退出。
+    private var backendGeneration = 0
+    private var isQuitting = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         installTerminationSignalHandlers()
@@ -79,20 +85,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             presentFatalError("已经有一个 Moo Fleet 在运行。请从 Dock 切回那个窗口，或退出后再启动。", title: "Moo Fleet 已在运行")
             return
         }
+        // 先按配置里的主题上色，再建窗口：顺序反了会先闪一帧默认主题的深蓝。
+        if let support = try? applicationSupportDirectory() {
+            applyStoredTheme(from: support)
+        }
         do {
-            // 先按配置里的主题上色，再建窗口：顺序反了会先闪一帧默认主题的深蓝。
-            if let support = try? applicationSupportDirectory() {
-                applyStoredTheme(from: support)
-            }
-            let port = try availablePort()
-            backendPort = port
-            try startBackend(port: port)
-            createWindow()
-            backendDeadline = Date().addingTimeInterval(15)
-            waitForBackend(port: port, attemptsRemaining: 80)
+            try launchBackend()
         } catch {
             presentFatalError(error.localizedDescription)
         }
+    }
+
+    /// 选端口 → 拉起后端 → 建窗（仅首次）→ 轮询健康。
+    /// 端口探测与子进程监听之间仍有窗口，后端若在健康检查前退出，terminationHandler
+    /// 会换一个端口重新走这里（最多 3 次）。
+    private func launchBackend() throws {
+        backendAttempts += 1
+        backendGeneration += 1
+        let generation = backendGeneration
+        backendReady = false
+        let port = try availablePort()
+        backendPort = port
+        try startBackend(port: port)
+        if window == nil {
+            createWindow()
+        }
+        backendDeadline = Date().addingTimeInterval(15)
+        waitForBackend(port: port, generation: generation, attemptsRemaining: 80)
     }
 
     /// 读取配置里保存的主题，取到启动用的两层底色。
@@ -147,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        isQuitting = true
         stopBackend()
     }
 
@@ -434,7 +454,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             guard process.terminationStatus != 0 else { return }
             let diagnostic = "本地服务异常退出：status=\(process.terminationStatus), reason=\(process.terminationReason.rawValue)"
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.isQuitting else { return }
+                // 健康检查前就退出，多半是端口被别的进程抢走；换端口再试，最多 3 次。
+                if !self.backendReady && self.backendAttempts < 3 {
+                    self.appendBackendLog("\(diagnostic)；换端口重试（第 \(self.backendAttempts + 1) 次）")
+                    self.stopBackend()
+                    do {
+                        try self.launchBackend()
+                    } catch {
+                        self.presentFatalError(error.localizedDescription)
+                    }
+                    return
+                }
                 self.backendFailureMessage = diagnostic
                 self.appendBackendLog(diagnostic)
                 // 关闭按钮只是收起窗口，后端正是在这个状态被保活；如果它此时崩了，
@@ -492,7 +523,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         backend = nil
     }
 
-    private func waitForBackend(port: Int, attemptsRemaining: Int) {
+    private func waitForBackend(port: Int, generation: Int, attemptsRemaining: Int) {
+        // 换端口重试后，旧端口的轮询不能继续跑，更不能把新后端的启动判成超时。
+        guard generation == backendGeneration else { return }
         if let deadline = backendDeadline, Date() > deadline {
             presentFatalError("本地服务启动超时，请查看 \(backendLogURL?.path ?? "应用日志")")
             return
@@ -517,12 +550,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                payload["name"] as? String == "moo-fleet" {
                 DispatchQueue.main.async {
-                    self?.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+                    guard let self else { return }
+                    self.backendReady = true
+                    self.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
                 }
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                self?.waitForBackend(port: port, attemptsRemaining: attemptsRemaining - 1)
+                self?.waitForBackend(port: port, generation: generation, attemptsRemaining: attemptsRemaining - 1)
             }
         }.resume()
     }
