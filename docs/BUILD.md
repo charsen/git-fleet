@@ -5,6 +5,16 @@ Cloud 发布与本仓身份见 [UPDATE-CHECK.md 的 Cloud 发布](UPDATE-CHECK.m
 cloud 后台上传/发布可用技能 **`moo-cloud-release`**（[SKILL.md](../../../.agents/skills/moo-cloud-release/SKILL.md)，位于 `~/.agents/skills/moo-cloud-release/`）：含只读选择器核验脚本 `scripts/verify-selectors.mjs` 与端到端发版脚本 `scripts/cloud-release.mjs`（登录→建版本→逐件上传 FilePond→保存草稿→发布→逐平台核对），2026-11-13 以 Moo Fleet 0.3.0 实测通过。
 
 
+### 0.4.3 本地试用构建（2026-12-16 15:24，Push 目标与同名改绑修复）
+
+在 `7c1feb4` 上做的本机试用包，包含「Push 显示实际远端目标 + 不同名 upstream 强制确认 + 改推同名分支」。版本沿用 0.4.3 / build 403，未改号；**Developer ID 签名、未公证，仅本机使用，不可作为发布产物**。
+
+- 构建：`npm run build:mac`；`release/macos-arm64/Moo Fleet.app` 125,652,992 B，client `index-Cds4vB8M.js` / `index-RbDxtiQp.css`，server `index.cjs` SHA-256 `e5b4d80d0298d430a9a9737cedde272295ebad823ab5958050a7e46c087f6084`；本地 DMG `release/Moo-Fleet-0.4.3-macos-arm64.dmg` 46,899,324 B，SHA-256 `9af83d0cbd156f294011e563e04e0e9e6265e49d86d064f6e53a50c46cace482`（旧已发布 DMG 已由脚本移入 `release/.published/` 保留）。
+- 安装：`kill -TERM` 退出旧实例 23599/24551 → 同卷 `ditto` 到 staging → 两次 `mv` 原子替换 → 旧包进系统废纸篓（不建 `*.backup-*`）；`codesign --verify --deep --strict` 通过，无 `com.apple.quarantine`；安装后 client 与仓库 `dist/client` 一致、server 与 `dist-mac/server/index.cjs` 逐字节相同。
+- 启动：主进程 40437 / 后端 40602，监听 `127.0.0.1:25221`，`/api/health` 200；配置目录 5 个文件 sha256 与安装前一致；`/api/dashboard` 返回 72 个仓库；页面引用新 `index-Cds4vB8M.js`，bundle 含「改推同名分支」。
+- 验证：此前 `npm run typecheck`、ESLint、`npm run build` 与全量单测 169 文件 / 1769 项通过；隔离浏览器 1440 / 1024 视口实测（临时夹具，含真实 Git remote）通过：不同名常驻提示、确认框未勾选时禁用确认、改推同名分支后远端出现 `Test` 且原 upstream 指向的分支未动、无 console error。
+- 未执行：`scripts/verify-build.sh`（发版门禁，指向已发布 0.4.3 产物清单）、公证、真实安装 E2E、向真实远端推送、任何发布动作。
+
 ### 0.4.3 发布构建（2026-12-13）
 
 动态首屏、提交抽屉、更新链路与原生启动收口版本。版本 0.4.3 / build 403。全平台重建：macOS arm64/x64 DMG（Developer ID 签名 + 公证 + staple）、Linux x64/arm64 AppImage+deb、Windows x64/arm64 免安装 exe + setup。
