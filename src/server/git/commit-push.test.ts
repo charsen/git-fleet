@@ -115,7 +115,7 @@ describe('Commit followed by optional safe Push', () => {
     const { remote, worker, repository, config } = await fixture();
     const output = await commitChange(config, repository, worker, true);
 
-    expect(output.pushOperation).toMatchObject({ type: 'push', state: 'success', message: 'Push 完成' });
+    expect(output.pushOperation).toMatchObject({ type: 'push', state: 'success', message: 'Push 完成：master → origin/master' });
     expect(output.message).toContain('Push 完成');
     expect(await git(remote, ['rev-parse', 'refs/heads/master'])).toBe(await git(worker, ['rev-parse', 'HEAD']));
   });

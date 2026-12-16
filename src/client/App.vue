@@ -122,6 +122,7 @@ import { api, ApiError } from './api';
 import type { FeedbackThread } from './api';
 import { defaultCodeFont, defaultDarkTheme, defaultInterfaceFont, defaultInterfaceFontSize, maxStashFileSelection, mergePausedErrorCode, type DarkTheme } from '../shared/contracts';
 import { isSafeRemoteName } from '../shared/remote-name';
+import { splitUpstreamName, upstreamBranchDiffers } from '../shared/upstream-name';
 import { isRenamedOrCopiedFile, isUncommittedNewFile } from '../shared/file-status';
 import {
   convertRemoteUrl,
@@ -2303,6 +2304,25 @@ const fetchAvailability = computed(() => repositoryFetchAvailability(selectedRep
 const pullAvailability = computed(() => repositoryPullAvailability(selectedRepository.value));
 const pushAvailability = computed(() => repositoryPushAvailability(selectedRepository.value));
 /**
+ * 本地分支名和 upstream 的远端分支名不同（例如 Test 跟踪 origin/master）。
+ * 这是合法绑定，但 Push 的写目标是 upstream 指向的那个远端分支；确认框和常驻提示
+ * 必须说出真正的目的地，不能让「Push 完成」被读成「同名远端分支已创建」。
+ */
+const upstreamDestinationMismatch = computed<{
+  branch: string;
+  upstream: string;
+  remote: string;
+  remoteBranch: string;
+} | null>(() => {
+  const repository = selectedRepository.value;
+  if (!repository?.branch || !repository.upstream || !upstreamBranchDiffers(repository.branch, repository.upstream)) {
+    return null;
+  }
+  const parts = splitUpstreamName(repository.upstream);
+  if (!parts) return null;
+  return { branch: repository.branch, upstream: repository.upstream, remote: parts.remote, remoteBranch: parts.branch };
+});
+/**
  * 多分支推送入口的可用性。
  *
  * 刻意不复用 `pushAvailability`：那个判断的是**当前分支**有没有东西可推（upstream /
@@ -2948,6 +2968,76 @@ async function publishAndTrackUpstream(): Promise<void> {
     expectedBranch: plan.branch,
     expectedHead: plan.head,
   });
+}
+
+/**
+ * 把当前分支改推成同名远端分支并改绑 upstream。
+ *
+ * 场景：检出 origin/master 时把本地名改成 Test，Git 仍把 upstream 指向 origin/master。
+ * 那是合法的跟踪关系，但 Push 会更新 master。如果用户本意是新建同名远端分支，
+ * 可以在这里确认改绑：先 Fetch 确认 origin/Test 尚不存在，再明确 refspec 推送并改绑。
+ */
+async function publishSameNameRemoteBranch(): Promise<void> {
+  const repository = selectedRepository.value;
+  const destination = upstreamDestinationMismatch.value;
+  if (!repository || !destination || workspaceBusy.value || workspaceRefreshing.value) return;
+  if (repository.conflicted > 0 || repository.inProgressOperation) {
+    actionError.value = '存在冲突或进行中的 Git 操作，不能改推同名远端分支';
+    return;
+  }
+  if (!repository.config.capabilities.fetch || !repository.config.capabilities.push) {
+    actionError.value = '仓库配置未同时允许 Fetch 与 Push，不能改推同名远端分支';
+    return;
+  }
+  const expectedHead = repository.lastCommit?.hash;
+  if (!expectedHead) {
+    actionError.value = '当前分支还没有 Commit，无法推送';
+    return;
+  }
+  const target = `${destination.remote}/${destination.branch}`;
+  const contextVersion = repositoryContextVersion;
+  const accepted = await requestConfirmation({
+    title: '改推同名远端分支',
+    summary: `将把 ${destination.branch} 推送到 ${target}，并把 upstream 从 ${destination.upstream} 改为 ${target}。`,
+    target: `${repository.config.name} · ${destination.branch} → ${target}`,
+    details: [
+      `会先 Fetch ${destination.remote}，确认远端还没有 ${target}；已存在则停止。`,
+      '只推送当前确认的 HEAD，使用明确 refspec，永不 force。',
+      `不会更新 ${destination.upstream}；Push 成功后本地 upstream 改为 ${target}。`,
+    ],
+    confirmLabel: '推送并改绑',
+    tone: 'caution',
+  });
+  if (!accepted || !isCurrentRepositoryContext(repository.config.id, contextVersion) || workspaceBusy.value) return;
+  repositoryAction.value = 'push';
+  actionError.value = '';
+  clearActionMessage();
+  try {
+    const output = await api.repairUpstream(repository.config.id, {
+      mode: 'publish',
+      remote: destination.remote,
+      expectedBranch: destination.branch,
+      expectedHead,
+      replaceUpstream: true,
+    });
+    if (selectedRepository.value?.config.id === repository.config.id) {
+      selectedRepository.value = output.result.status;
+      branchSnapshot.value = output.result.branches;
+    }
+    await Promise.all([
+      query.refetch(),
+      operationsQuery.refetch(),
+      isCurrentRepositoryContext(repository.config.id, contextVersion)
+        ? Promise.all([loadRepositoryBranches(repository.config.id), loadRepositoryFiles(repository.config.id)])
+        : Promise.resolve(),
+    ]);
+  } catch (error) {
+    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) {
+      actionError.value = error instanceof Error ? error.message : '改推同名远端分支失败';
+    }
+  } finally {
+    if (isCurrentRepositoryContext(repository.config.id, contextVersion)) repositoryAction.value = null;
+  }
 }
 
 async function closeManage(): Promise<void> {
@@ -5060,7 +5150,25 @@ async function runRepositoryAction(action: 'fetch' | 'pull' | 'sync' | 'push'): 
             exclusiveGroup: 'pull-integration',
           }
         : undefined;
-    const checkboxes = [autoStash, useRebase, useFastForwardOnly].filter((box): box is ConfirmationCheckbox => box !== undefined);
+    // 本地分支名和 upstream 分支名不同（如 Test 跟踪 origin/master）时，Push 的写目标是
+    // upstream 指向的那个远端分支。必须让用户明确确认，避免把「Push 完成」误读成
+    // 「同名远端分支 Test 已经推上去了」。
+    const destinationMismatch = upstreamDestinationMismatch.value;
+    const destinationMismatchBox: ConfirmationCheckbox | undefined =
+      destinationMismatch && (action === 'push' || action === 'sync')
+        ? {
+            id: 'upstream-destination-mismatch',
+            label: `我确认本次推送目标是 ${destinationMismatch.upstream}，不是同名分支`,
+            description: `当前分支 ${destinationMismatch.branch} 跟踪 ${destinationMismatch.upstream}：会更新远端 ${destinationMismatch.remoteBranch}，不会创建 ${destinationMismatch.remote}/${destinationMismatch.branch}。`,
+            required: true,
+            value: false,
+          }
+        : undefined;
+    const checkboxes = [autoStash, useRebase, useFastForwardOnly, destinationMismatchBox]
+      .filter((box): box is ConfirmationCheckbox => box !== undefined);
+    const destinationMismatchDetail = destinationMismatch && (action === 'push' || action === 'sync')
+      ? `注意：当前分支 ${destinationMismatch.branch} 跟踪 ${destinationMismatch.upstream}（不同名）——本次会更新远端 ${destinationMismatch.remoteBranch}，不会创建 ${destinationMismatch.remote}/${destinationMismatch.branch}。`
+      : null;
     // 整合方式的措辞随实况变化：只是落后（会快进、没有合并提交）时不要说「会产生合并提交」，
     // 分叉时才解释 merge / rebase 的差异与 rebase 会改写本地提交 hash。
     const ahead = repository.ahead ?? 0;
@@ -5081,13 +5189,15 @@ async function runRepositoryAction(action: 'fetch' | 'pull' | 'sync' | 'push'): 
         ? `将把远端更新整合到 ${repository.config.name}。`
         : action === 'sync'
           ? `将拉取远端更新整合到 ${repository.config.name}，成功后自动推送本地提交。`
-          : `将把 ${repository.config.name} 的本地新提交推送到远端。`,
-      target: `${repository.config.name} · ${repository.branch || 'DETACHED'}`,
+          : destinationMismatch
+            ? `将把 ${destinationMismatch.branch} 分支的本地新提交推送到 ${destinationMismatch.upstream}。`
+            : `将把 ${repository.config.name} 的本地新提交推送到远端。`,
+      target: `${repository.config.name} · ${repository.branch || 'DETACHED'}${(action === 'push' || action === 'sync') && repository.upstream ? ` → ${repository.upstream}` : ''}`,
       details: action === 'pull'
         ? integrationDetails
         : action === 'sync'
-          ? [...integrationDetails.slice(0, -1), '整合成功后自动推送；冲突会暂停，需在工作区处理后继续或中止。']
-          : ['推送前会检查远端；发现新变化时会停止，不会强制覆盖。'],
+          ? [...integrationDetails.slice(0, -1), '整合成功后自动推送；冲突会暂停，需在工作区处理后继续或中止。', ...(destinationMismatchDetail ? [destinationMismatchDetail] : [])]
+          : ['推送前会检查远端；发现新变化时会停止，不会强制覆盖。', ...(destinationMismatchDetail ? [destinationMismatchDetail] : [])],
       confirmLabel: `确认 ${actionLabel}`,
       tone: 'caution',
       checkboxes: checkboxes.length > 0 ? checkboxes : undefined,
@@ -8526,6 +8636,20 @@ onBeforeUnmount(() => {
             <p v-else-if="gitActionBlockerNotice" class="git-action-blocker" role="status">
               <AlertTriangle :size="12" aria-hidden="true" />
               <span>{{ gitActionBlockerNotice }}</span>
+            </p>
+            <!--
+              upstream 指向不同名的远端分支（例如把 origin/master 检出并改名为 Test）时，
+              Push 会更新 origin/master，而不是创建 origin/Test。把实际目的地摆在按钮下面，
+              并提供改推同名分支的出口——只写「Push 完成」会让人以为 Test 已经上了远端。
+            -->
+            <p v-if="upstreamDestinationMismatch" class="git-action-blocker git-action-destination-warning" role="status">
+              <AlertTriangle :size="12" aria-hidden="true" />
+              <span>当前分支 {{ upstreamDestinationMismatch.branch }} 跟踪 {{ upstreamDestinationMismatch.upstream }}（不同名）：Push 会更新远端 {{ upstreamDestinationMismatch.remoteBranch }}，不会创建 {{ upstreamDestinationMismatch.remote }}/{{ upstreamDestinationMismatch.branch }}。</span>
+              <button
+                class="compact-button git-action-publish"
+                :disabled="workspaceBusy || workspaceRefreshing"
+                @click="publishSameNameRemoteBranch"
+              >改推同名分支…</button>
             </p>
               </div>
             </div>

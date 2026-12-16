@@ -129,6 +129,14 @@ interface UpstreamBinding {
   remoteRef: string;
 }
 
+/** upstream 的 `origin/master` 写法；Push 成功的文案必须说出实际写到了哪个远端分支。 */
+function upstreamDestinationLabel(upstream: UpstreamBinding): string {
+  const remoteBranch = upstream.remoteRef.startsWith('refs/heads/')
+    ? upstream.remoteRef.slice('refs/heads/'.length)
+    : upstream.remoteRef;
+  return `${upstream.remoteName}/${remoteBranch}`;
+}
+
 /**
  * 一处读取 upstream 绑定，供「取 tracking 提交来整合」与「取 push 目的 ref」共用。
  *
@@ -626,7 +634,7 @@ export async function forcePushRepository(
     throw new Error(result.stderr.trim() || '强制推送失败');
   }
   const status = await scanRepository(config, repository);
-  return { status, message: '强制推送完成，远端分支已被本地历史覆盖' };
+  return { status, message: `强制推送完成：${initial.branch} → ${upstreamDestinationLabel(upstream)}，远端分支已被本地历史覆盖` };
 }
 
 async function pushCurrentHead(
@@ -656,9 +664,14 @@ async function pushCurrentHead(
   }
   const status = await scanRepository(config, repository);
   const changedDuringPush = status.branch !== expected.branch || status.lastCommit?.hash !== expected.head;
+  const destination = upstreamDestinationLabel(upstream);
   return {
     status,
     skipped: false,
-    message: changedDuringPush ? `${action} 完成；推送期间本地分支或 HEAD 已变化，新 commit 未被推送` : `${action} 完成`,
+    // 带出实际远端目标：本地分支名和 upstream 分支名可以不同（例如 Test 跟踪 origin/master），
+    // 只写「Push 完成」会让人以为已经创建了同名远端分支。
+    message: changedDuringPush
+      ? `${action} 完成；推送期间本地分支或 HEAD 已变化，新 commit 未被推送`
+      : `${action} 完成：${expected.branch} → ${destination}`,
   };
 }

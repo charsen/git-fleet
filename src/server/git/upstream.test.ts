@@ -183,6 +183,59 @@ describe('upstream repair planning', () => {
   });
 });
 
+describe('same-name publish for a differently named upstream', () => {
+  it('rebinds to a new same-name remote branch after an explicit replacement request', async () => {
+    const fixture = await trackingFixture();
+    await git(fixture.worker, ['switch', '-c', 'Test', '--track', 'origin/master']);
+    const head = await commitFile(fixture.worker, 'local.txt', 'local\n', 'local work');
+    const remoteBefore = await git(fixture.remote, ['rev-parse', 'refs/heads/master']);
+
+    const output = await publishCurrentBranch(fixture.config, fixture.repository, fixture.worker, {
+      remote: 'origin',
+      expectedBranch: 'Test',
+      expectedHead: head,
+      replaceUpstream: true,
+    });
+
+    expect(output.result.upstream).toBe('origin/Test');
+    expect(await git(fixture.remote, ['rev-parse', 'refs/heads/Test'])).toBe(head);
+    expect(await git(fixture.remote, ['rev-parse', 'refs/heads/master'])).toBe(remoteBefore);
+    expect(await git(fixture.worker, ['config', '--get', 'branch.Test.merge'])).toBe('refs/heads/Test');
+  });
+
+  it('still refuses to overwrite an existing differently named upstream without that request', async () => {
+    const fixture = await trackingFixture();
+    await git(fixture.worker, ['switch', '-c', 'Test', '--track', 'origin/master']);
+    const head = await commitFile(fixture.worker, 'local.txt', 'local\n', 'local work');
+
+    await expect(
+      publishCurrentBranch(fixture.config, fixture.repository, fixture.worker, {
+        remote: 'origin',
+        expectedBranch: 'Test',
+        expectedHead: head,
+      }),
+    ).rejects.toThrow('当前分支已有 upstream：origin/master');
+    expect(await git(fixture.remote, ['branch', '--list', 'Test'])).toBe('');
+  });
+
+  it('stops when the same-name remote branch already exists after Fetch', async () => {
+    const fixture = await trackingFixture();
+    await git(fixture.worker, ['switch', '-c', 'Test', '--track', 'origin/master']);
+    const head = await commitFile(fixture.worker, 'local.txt', 'local\n', 'local work');
+    await git(fixture.worker, ['push', 'origin', `${head}:refs/heads/Test`]);
+
+    await expect(
+      publishCurrentBranch(fixture.config, fixture.repository, fixture.worker, {
+        remote: 'origin',
+        expectedBranch: 'Test',
+        expectedHead: head,
+        replaceUpstream: true,
+      }),
+    ).rejects.toThrow('远端分支 origin/Test 已出现');
+    expect(await git(fixture.worker, ['config', '--get', 'branch.Test.merge'])).toBe('refs/heads/master');
+  });
+});
+
 describe('upstream repair execution', () => {
   it('tracks an existing candidate after stale-state checks and rescans divergence', async () => {
     const fixture = await trackingFixture();

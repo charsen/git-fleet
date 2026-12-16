@@ -966,6 +966,11 @@ export type UpstreamRepairRequest =
       remote: string;
       expectedBranch: string;
       expectedHead: string;
+      /**
+       * 当前分支的 upstream 指向另一个远端分支（与本地分支不同名）时，是否允许改绑：
+       * 先确认远端还没有同名分支，再把它推成同名远端分支并将 upstream 指过去。
+       */
+      replaceUpstream?: boolean;
     };
 
 export interface UpstreamRepairResult {

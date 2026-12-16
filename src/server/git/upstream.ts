@@ -13,6 +13,7 @@ import { commitDivergence } from './divergence.js';
 import { type ParsedRemoteRef, parseRemoteRefs } from './remote-refs.js';
 import { runGit, runGitText } from './runner.js';
 import { sanitizeRemote, scanRepository } from './scanner.js';
+import { splitUpstreamName } from '../../shared/upstream-name.js';
 
 type RemoteRef = ParsedRemoteRef;
 
@@ -165,7 +166,7 @@ export async function publishCurrentBranch(
   config: RepositoriesConfig,
   repository: RepositoryConfig,
   cwd: string,
-  input: { remote: string; expectedBranch: string; expectedHead: string },
+  input: { remote: string; expectedBranch: string; expectedHead: string; replaceUpstream?: boolean },
 ): Promise<{ result: UpstreamRepairResult; changedDuringPush: boolean }> {
   if (!repository.capabilities.fetch) throw safetyBlockedError('仓库配置禁止 fetch 操作');
   if (!repository.capabilities.push) throw safetyBlockedError('仓库配置禁止 push 操作');
@@ -173,15 +174,28 @@ export async function publishCurrentBranch(
 
   const plan = await upstreamRepairPlan(config, repository, cwd);
   ensureExpectedSnapshot(plan, input);
-  if (plan.upstream) throw conflictError(`当前分支已有 upstream：${plan.upstream}`);
+  // `replaceUpstream` 只用于纠正「upstream 指向另一个名字的远端分支」的绑定：
+  // 例如「检出 origin/master 时把本地名改成 Test」会自动得到 origin/master 的 upstream，
+  // 直接 Push 会更新 master。确认后可以改推同名的 origin/Test 并改绑。
+  // 同名 upstream 或未授权改绑仍按原来的「当前分支已有 upstream」拒绝。
+  const existingUpstreamBranch = plan.upstream ? splitUpstreamName(plan.upstream)?.branch ?? null : null;
+  const replacingUpstream = input.replaceUpstream === true
+    && existingUpstreamBranch !== null
+    && existingUpstreamBranch !== input.expectedBranch;
+  if (plan.upstream && !replacingUpstream) throw conflictError(`当前分支已有 upstream：${plan.upstream}`);
   if (!plan.remotes.some((remote) => remote.name === input.remote)) throw conflictError(`仓库缺少 remote：${input.remote}`);
 
   await runGitText(cwd, ['fetch', '--prune', input.remote], 300_000);
   const freshPlan = await upstreamRepairPlan(config, repository, cwd);
   ensureExpectedSnapshot(freshPlan, input);
-  if (freshPlan.upstream) throw conflictError(`当前分支已有 upstream：${freshPlan.upstream}`);
+  if (replacingUpstream ? freshPlan.upstream !== plan.upstream : Boolean(freshPlan.upstream)) {
+    throw conflictError(`当前分支已有 upstream：${freshPlan.upstream ?? plan.upstream}`);
+  }
   const upstream = `${input.remote}/${input.expectedBranch}`;
-  if (freshPlan.candidates.some((candidate) => candidate.upstream === upstream)) {
+  // 不能用 freshPlan.candidates 判断：已有 upstream 时 upstreamRepairPlan 不再列候选。
+  // 直接看 Fetch 之后的远端跟踪引用，避免把已有同名分支当「首次发布」覆盖。
+  const sameNameRef = await runGit(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${input.remote}/${input.expectedBranch}`]);
+  if (sameNameRef.exitCode === 0) {
     throw conflictError(`远端分支 ${upstream} 已出现，请重新预览后关联已有分支`);
   }
 

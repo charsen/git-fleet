@@ -1577,11 +1577,12 @@ export async function buildApp() {
     }
     return runOperation(repository, 'push', async () => {
       const output = await publishCurrentBranch(config, repository, absolutePath, input);
+      const lead = input.replaceUpstream ? '改推同名远端分支完成' : '首次 Push 完成';
       return {
         result: output.result,
         message: output.changedDuringPush
-          ? `首次 Push 完成并关联 ${output.result.upstream}；Push 期间本地分支或 HEAD 已变化`
-          : `首次 Push 完成并关联 upstream：${output.result.upstream}`,
+          ? `${lead}并关联 ${output.result.upstream}；Push 期间本地分支或 HEAD 已变化`
+          : `${lead}并关联 upstream：${output.result.upstream}`,
       };
     });
   });

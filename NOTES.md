@@ -1142,3 +1142,11 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy \
 ## 仓库接入：点目录行直接扫描，去掉多余的 02 选择行（2026-11-13）
 
 反馈：用户点 01 的目录后仍要再去 02「选目录 + 点扫描」，且 02 那行被指多余。改法：`.root-row` 整行可点（Enter/Space 也可）→ `scanRootFromRow(rootId)` 设 `scanRootId` 并 `scanRepositories()`；删除 02 的 scan-root 下拉工具栏（连同 scanRootMenuOpen/Root/Trigger、toggle/close/select/move 及 `selectedScanRootPath` 一并清掉，否则 lint 报未使用）。新增目录成功后自动 `scanRepositories()`，省一次点击。注意 `.root-row` 是 4 列 grid，别往里塞额外元素（会把移除按钮挤到下一行），扫描中状态放结果区显示。真机验收 `verify:ui:scan-root`。
+
+## 本地分支名和 upstream 不同名时，Push 必须写出真正的远端目标（2026-12-16）
+
+「检出远端分支」改名后仍跟踪原远端：检出 `origin/master` 时本地名改成 `Test`，`branch.Test.remote=origin` 且 `merge=refs/heads/master`。这时 Push 的 refspec 是 `HEAD:refs/heads/master`（「按 upstream 推」的 Git 语义），不是 `refs/heads/Test`。现场：合并后点 Push，`origin/master` 的 reflog 出现 `update by push`，但 `origin/Test` 始终不存在，界面只显示「Push 完成」；`git push` 在 `push.default=simple` 下本会因分支别名不一致拒绝，应用写死 refspec 绕过了那个提醒。
+
+修复：Push / 同步确认框显示 `本地分支 → upstream`；不同名时必须勾选「我确认本次推送目标是 origin/master，不是同名分支」，成功文案改为 `Push 完成：Test → origin/master`（强制推送同理）。工作区顶部常驻不同名提示，并给「改推同名分支…」出口：确认后走 `POST /api/repositories/:id/upstream` 的 `publish` + `replaceUpstream: true`，先 Fetch 确认同名远端分支不存在，再用明确 refspec 推送并 `--set-upstream-to` 改绑，原 upstream 不被更新。`splitUpstreamName` / `upstreamBranchDiffers` 在 `src/shared/upstream-name.ts` 共用（remote 名不含 `/`，按第一个 `/` 切）。
+
+实测依据：本地 `git reflog show origin/master` 在该次 Push 时间点有 `update by push`；`git ls-remote origin refs/heads/Test` 为空。回归：`actions.test.ts`（成功文案与目的地）、`upstream.test.ts`（显式改绑、未授权仍拒、同名已存在时停止）、`upstream-name.test.ts`。未重新安装桌面 App、未做 UI 实点。

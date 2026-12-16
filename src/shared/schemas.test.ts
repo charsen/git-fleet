@@ -11,6 +11,7 @@ import {
   profileViewPreferencesSchema,
   pushBranchesSchema,
   repositoryConfigSchema,
+  upstreamRepairSchema,
   switchBranchSchema,
   themeUpdateSchema,
 } from './schemas.js';
@@ -241,6 +242,20 @@ describe('createStashSchema', () => {
     // 边界按共享常量取，不写死 100：上调上限时这里应当继续通过，只有越界才是缺陷。
     expect(createStashSchema.safeParse({ fileIds: Array(maxStashFileSelection).fill(fileId) }).success).toBe(true);
     expect(createStashSchema.safeParse({ fileIds: Array(maxStashFileSelection + 1).fill(fileId) }).success).toBe(false);
+  });
+});
+
+describe('upstreamRepairSchema', () => {
+  const snapshot = { expectedBranch: 'Test', expectedHead: 'a'.repeat(40) };
+
+  it('accepts an explicit same-name rebind request on publish only', () => {
+    expect(upstreamRepairSchema.parse({
+      mode: 'publish', remote: 'origin', ...snapshot, replaceUpstream: true,
+    })).toMatchObject({ mode: 'publish', replaceUpstream: true });
+    // track 分支不需要改绑语义；不合入该字段，避免误用。
+    expect(upstreamRepairSchema.parse({
+      mode: 'track', upstream: 'origin/master', ...snapshot, replaceUpstream: true,
+    })).not.toHaveProperty('replaceUpstream');
   });
 });
 

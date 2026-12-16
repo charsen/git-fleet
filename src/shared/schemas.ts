@@ -503,6 +503,7 @@ export const upstreamRepairSchema = z.discriminatedUnion('mode', [
   upstreamSnapshotSchema.extend({
     mode: z.literal('publish'),
     remote: z.string().regex(/^[A-Za-z0-9._-]+$/).max(255),
+    replaceUpstream: z.boolean().optional(),
   }),
 ]);
 

@@ -136,6 +136,19 @@ describe('safe Git actions', () => {
     expect(await git(remote, ['rev-parse', 'refs/heads/master'])).toBe(await git(worker, ['rev-parse', 'HEAD']));
   });
 
+  it('本地分支名与 upstream 不同名时，Push 的成功消息写明实际远端目标', async () => {
+    const { remote, worker, repository, config } = await fixture();
+    await git(worker, ['switch', '-c', 'Test', '--track', 'origin/master']);
+    const head = await commitFile(worker, 'local.txt', 'local\n', 'local work');
+
+    const push = await pushRepository(config, repository, worker);
+
+    expect(push.message).toBe('Push 完成：Test → origin/master');
+    expect(await git(remote, ['rev-parse', 'refs/heads/master'])).toBe(head);
+    // 没有同名远端分支：这不是 bug 的修复假象——Push 按 upstream 写进了 master。
+    expect(await git(remote, ['branch', '--list', 'Test'])).toBe('');
+  });
+
   it('Pull 按当前分支真正跟踪的远端 Fetch，多远端仓库不会停在旧 tracking ref', async () => {
     const { root, seed, worker, repository, config } = await fixture();
     // 第二个远端：worker 的 master 改为跟踪 fork/master，而 config.defaultRemote 仍是 origin。

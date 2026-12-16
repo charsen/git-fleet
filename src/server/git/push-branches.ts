@@ -12,6 +12,7 @@ import { safetyBlockedError } from '../errors.js';
 import { listBranches } from './branches.js';
 import { ensureRemoteName } from './guards.js';
 import { pushableFirst } from './push-branch-selection.js';
+import { splitUpstreamName } from '../../shared/upstream-name.js';
 import { runGit, runGitText } from './runner.js';
 import { scanRepository } from './scanner.js';
 
@@ -80,12 +81,6 @@ function planBlocker(repository: RepositoryConfig, status: RepositoryStatus): st
  * 不用本地分支名做目的 ref：本地 `dev` 完全可以跟踪 `origin/main`（改名、或者在
  * 一个本地分支上跟另一条远端线），按本地名拼 refspec 会推到错误的分支上。
  */
-function splitUpstream(upstream: string): { remote: string; branch: string } | null {
-  const separator = upstream.indexOf('/');
-  if (separator <= 0 || separator === upstream.length - 1) return null;
-  return { remote: upstream.slice(0, separator), branch: upstream.slice(separator + 1) };
-}
-
 /**
  * 远端默认分支：优先读 `refs/remotes/<remote>/HEAD` 这个符号引用，
  * 没有（很多仓库 clone 后不会建立，或者从没 fetch 过）才回落到 main → master。
@@ -165,7 +160,7 @@ async function resolveCandidates(
   const snapshot = await listBranches(cwd);
   const defaultBranch = await remoteDefaultBranch(cwd, defaultRemote);
   const branches = snapshot.branches.map((branch): PushBranchCandidate => {
-    const parsed = branch.upstream ? splitUpstream(branch.upstream) : null;
+    const parsed = branch.upstream ? splitUpstreamName(branch.upstream) : null;
     const remote = parsed?.remote ?? null;
     if (remote) {
       try {
