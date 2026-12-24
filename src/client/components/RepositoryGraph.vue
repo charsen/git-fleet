@@ -6,7 +6,7 @@ import type { SelectMenuOption } from '../select-options';
 import { api } from '../api';
 import { relativeTime } from '../relative-time';
 import { displaySubject } from '../commit-subject';
-import { GRAPH_LANE_GUTTER, GRAPH_ROW_HEIGHT, foldCommitRefs, graphLaneWidth, layoutCommitGraph } from '../commit-graph';
+import { GRAPH_LANE_GUTTER, GRAPH_LANE_WIDTH, GRAPH_ROW_HEIGHT, bucketLaneCount, foldCommitRefs, graphColumnLimit, graphLaneWidth, layoutCommitGraph, visibleRowLaneCount } from '../commit-graph';
 import { useInfiniteScroll } from '../use-infinite-scroll';
 import { useRepositoryHistory } from '../use-repository-history';
 import SelectMenu from './SelectMenu.vue';
@@ -103,14 +103,23 @@ const panelWidth = ref(0);
 let resizeObserver: ResizeObserver | undefined;
 onMounted(() => {
   const element = root.value;
-  if (!element) return;
-  panelWidth.value = element.getBoundingClientRect().width;
-  if (typeof ResizeObserver === 'undefined') return;
-  resizeObserver = new ResizeObserver((entries) => { panelWidth.value = entries[0]?.contentRect.width ?? panelWidth.value; });
-  resizeObserver.observe(element);
+  if (element) {
+    panelWidth.value = element.getBoundingClientRect().width;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => { panelWidth.value = entries[0]?.contentRect.width ?? panelWidth.value; scheduleVisibleLaneCount(); });
+      resizeObserver.observe(element);
+    }
+  }
+  measureVisibleLaneCount();
 });
-const laneWidth = computed(() => graphLaneWidth(layout.value.laneCount, panelWidth.value || window.innerWidth * 0.6));
-const graphColumnWidth = computed(() => layout.value.laneCount * laneWidth.value + GRAPH_LANE_GUTTER);
+// 列宽按「当前视野里最宽的一行」自适应，不再被全量最大 laneCount 一刀切压细：
+// 拓扑序的密集合并区会有几百条泳道，但前后的线性区段只有 1 条。若沿用全局最大值，
+// 线性区段也只有 1px 列宽、0.6px 节点，看起来整段没有图形（用户 2026-12-24 反馈）。
+// 视野泳道数先量化再用，避免滚动时每过一行就重建整张 SVG。
+const visibleLaneCount = ref(1);
+const laneWidth = computed(() => graphLaneWidth(visibleLaneCount.value, panelWidth.value || window.innerWidth * 0.6));
+// 图列宽度仍按全量 laneCount 硬卡 36% 上限：不让标题位随滚动左右挪动，也不让稀疏段占满全宽。
+const graphColumnWidth = computed(() => Math.min(layout.value.laneCount * GRAPH_LANE_WIDTH + GRAPH_LANE_GUTTER, graphColumnLimit(panelWidth.value || window.innerWidth * 0.6)));
 // 列宽压到 9px 以下时线宽也收一档，否则密集区会糊成一片。
 const dense = computed(() => laneWidth.value < 9);
 // 列宽细到 1.5px 以下时线宽再收一档，否则一根压一根会糊成实心色块。
@@ -213,6 +222,21 @@ const graphNodes = computed<RenderNode[]>(() => layout.value.nodes.map((node) =>
 const badges = computed(() => new Map(rows.value.map(commit => [commit.hash, foldCommitRefs(commit.branches ?? [], 3)])));
 
 const list = ref<HTMLElement | null>(null);
+let visibleLaneFrame = 0;
+function measureVisibleLaneCount(): void {
+  const element = list.value;
+  if (!element || !layout.value.rows.length || element.clientHeight === 0) return;
+  const first = Math.floor(element.scrollTop / GRAPH_ROW_HEIGHT);
+  const last = Math.ceil((element.scrollTop + element.clientHeight) / GRAPH_ROW_HEIGHT);
+  const bucket = bucketLaneCount(visibleRowLaneCount(layout.value.rows, first, last));
+  if (bucket !== visibleLaneCount.value) visibleLaneCount.value = bucket;
+}
+function scheduleVisibleLaneCount(): void {
+  if (visibleLaneFrame) return;
+  visibleLaneFrame = requestAnimationFrame(() => { visibleLaneFrame = 0; measureVisibleLaneCount(); });
+}
+// 布局变化（刷新、加载更多、搜索、换序）和切回本页时都要重测：v-show 隐藏时 clientHeight 为 0，会跳过。
+watch([layout, panelWidth, () => props.active], scheduleVisibleLaneCount, { flush: 'post' });
 const sentinel = ref<HTMLElement | null>(null);
 const paginationError = ref('');
 const error = computed(() => state.value.error || paginationError.value);
@@ -247,7 +271,7 @@ function moveCommit(event: KeyboardEvent): void {
   buttons[next]?.focus({ preventScroll: false });
 }
 defineExpose({ focusSearch, refresh });
-onBeforeUnmount(() => { resizeObserver?.disconnect(); clearTimeout(searchTimer); history.invalidate(); });
+onBeforeUnmount(() => { resizeObserver?.disconnect(); cancelAnimationFrame(visibleLaneFrame); clearTimeout(searchTimer); history.invalidate(); });
 </script>
 
 <template>
@@ -260,7 +284,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); clearTimeout(searchTimer);
         <button class="table-icon-button" aria-label="刷新提交图" :disabled="state.loading || searchPending" @click="refresh"><RefreshCw :size="14" :class="{ spinning: state.loading }" /></button>
       </div>
     </header>
-    <div ref="list" class="workspace-graph-scroll" @keydown="moveCommit">
+    <div ref="list" class="workspace-graph-scroll" @keydown="moveCommit" @scroll.passive="scheduleVisibleLaneCount">
       <!-- 同一查询刷新时保留列表（只让刷新按钮转圈）；搜索/换序会换 contextKey，
            列表确实会短暂进入加载态。 -->
       <div v-if="!rows.length && (searchPending || state.loading)" class="workspace-empty"><LoaderCircle :size="24" class="spinning" /><strong>{{ search ? '搜索提交…' : '读取提交图…' }}</strong></div>

@@ -206,13 +206,38 @@ export function foldCommitRefs(branches: string[], max = 3): { visible: string[]
   return foldBranchLabels(kept, max);
 }
 
+/** 提交图一列可占的最大宽度：面板宽度的 36%，小面板保底 140px，大面板封顶 460px。 */
+export function graphColumnLimit(panelWidth: number): number {
+  return Math.max(140, Math.min(460, Math.round(panelWidth * 0.36)));
+}
+
 /** 泳道过密时压缩列宽：提交正文永远要留有可读宽度，图不能把标题挤没。
  *  panelWidth 是提交图面板的可用宽度；返回每列像素宽度（可细到 1px 以下，不设最小列宽）。 */
 export function graphLaneWidth(laneCount: number, panelWidth: number): number {
-  const maxGutter = Math.max(140, Math.min(460, Math.round(panelWidth * 0.36)));
+  const maxGutter = graphColumnLimit(panelWidth);
   const natural = Math.max(1, laneCount) * GRAPH_LANE_WIDTH + GRAPH_LANE_GUTTER;
   if (natural <= maxGutter) return GRAPH_LANE_WIDTH;
   // 不设最小列宽：几十条泳道时还能保持可分辨；上百条时列宽会细到 1px 左右，
   // 但图列宽度必须严格服从上限，否则 master 那种 200+ 泳道会把提交标题再次挤没。
   return Math.max(0, (maxGutter - GRAPH_LANE_GUTTER) / Math.max(1, laneCount));
+}
+
+/** 可见行区间 [start, end) 里最宽一行的泳道数（至少 1）。
+ *  列宽不能拿全量 layout.laneCount 来压：拓扑序会把几百条并发泳道集中在历史的某一段，
+ *  前后只有一两条泳道的区段若沿用同一列宽，就会被压到 1px、节点半径 0.6px，看着像没有图形。 */
+export function visibleRowLaneCount(rows: readonly CommitGraphRow[], start: number, end: number): number {
+  let count = 1;
+  const from = Math.max(0, Math.min(rows.length, Math.floor(start)));
+  const to = Math.max(from, Math.min(rows.length, Math.ceil(end)));
+  for (let index = from; index < to; index += 1) count = Math.max(count, rows[index]!.laneCount);
+  return count;
+}
+
+/** 视野泳道数取整到粗档（≤20 逐条，之后步长按比例放大），滚动时不必每过一行就重建整张 SVG。
+ *  只向上取整：用量化后的数算列宽不会比用真实值更宽，36% 上限仍然成立。 */
+export function bucketLaneCount(count: number): number {
+  const normalized = Math.max(1, Math.ceil(count));
+  if (normalized <= 20) return normalized;
+  const step = normalized <= 40 ? 4 : normalized <= 80 ? 8 : normalized <= 160 ? 16 : normalized <= 320 ? 32 : 64;
+  return Math.ceil(normalized / step) * step;
 }

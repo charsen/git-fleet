@@ -104,6 +104,9 @@ const shot = async (f) => { const { data } = await send('Page.captureScreenshot'
 const waitFor = async (fn, timeout = 15000, step = 300) => { const end = Date.now() + timeout; while (Date.now() < end) { if (await fn()) return true; await sleep(step); } return false; };
 
 await send('Page.enable'); await send('Runtime.enable'); await setViewport(1440, 950); await send('Page.navigate', { url: base }); await sleep(3200);
+// 应用默认落在「动态」页（App.vue），先切到仓库舰队才能看到仓库表。
+await waitFor(async () => (await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('仓库舰队'))")), 15000);
+await ev("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('仓库舰队')); b&&b.click(); })()");
 await waitFor(async () => (await ev("document.querySelectorAll('.repo-table tbody tr').length")) >= 1, 15000);
 await ev("(() => { const r=document.querySelector('.repo-table tbody tr'); r&&r.click(); })()");
 const navReady = await waitFor(async () => (await ev("[...document.querySelectorAll('.workspace-nav button')].some(b=>b.textContent.includes('提交图'))")), 15000);

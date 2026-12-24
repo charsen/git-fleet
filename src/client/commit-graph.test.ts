@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GRAPH_LANE_COLORS, GRAPH_LANE_GUTTER, GRAPH_LANE_WIDTH, foldBranchLabels, foldCommitRefs, graphLaneWidth, layoutCommitGraph, type CommitGraphLayout } from './commit-graph';
+import { GRAPH_LANE_COLORS, GRAPH_LANE_GUTTER, GRAPH_LANE_WIDTH, bucketLaneCount, foldBranchLabels, foldCommitRefs, graphColumnLimit, graphLaneWidth, layoutCommitGraph, visibleRowLaneCount, type CommitGraphLayout } from './commit-graph';
 
 const c = (hash: string, ...parents: string[]) => ({ hash, parents });
 
@@ -194,6 +194,41 @@ describe('graphLaneWidth', () => {
       expect(width).toBeLessThanOrEqual(previous);
       previous = width;
     }
+  });
+});
+
+describe('visibleRowLaneCount · 可见区自适应列宽的取数', () => {
+  const rows = [
+    { lane: 0, laneCount: 1, merge: false },
+    { lane: 0, laneCount: 336, merge: false },
+    { lane: 0, laneCount: 1, merge: false },
+  ];
+  it('只看可见行区间的最宽一行，不被别处的 300+ 泳道拖累', () => {
+    expect(visibleRowLaneCount(rows, 0, 1)).toBe(1);
+    expect(visibleRowLaneCount(rows, 1, 2)).toBe(336);
+    expect(visibleRowLaneCount(rows, 0, 3)).toBe(336);
+  });
+  it('越界区间会夹到合法范围，空列表至少为 1', () => {
+    expect(visibleRowLaneCount(rows, -20, 1)).toBe(1);
+    expect(visibleRowLaneCount(rows, 2, 99)).toBe(1);
+    expect(visibleRowLaneCount([], 0, 20)).toBe(1);
+    expect(visibleRowLaneCount(rows, 2, 2)).toBe(1);
+  });
+  it('量化只向上取整，不会让列宽超过 36% 上限', () => {
+    for (const count of [1, 20, 21, 40, 41, 160, 321, 336]) {
+      const bucket = bucketLaneCount(count);
+      expect(bucket).toBeGreaterThanOrEqual(count);
+      expect(bucket * graphLaneWidth(bucket, 1165) + GRAPH_LANE_GUTTER).toBeLessThanOrEqual(graphColumnLimit(1165) + 1e-9);
+    }
+    expect(bucketLaneCount(336)).toBe(384);
+    expect(bucketLaneCount(1)).toBe(1);
+  });
+  it('单线区段按 18px 列宽画，节点和线不再被全量 336 泳道压成针尖', () => {
+    const single = graphLaneWidth(visibleRowLaneCount(rows, 0, 1), 1165);
+    expect(single).toBe(GRAPH_LANE_WIDTH);
+    const dense = graphLaneWidth(visibleRowLaneCount(rows, 1, 2), 1165);
+    expect(dense).toBeLessThan(single);
+    expect(dense).toBeLessThan(1.5);
   });
 });
 
