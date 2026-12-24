@@ -9,7 +9,7 @@ cloud 后台上传/发布可用技能 **`moo-cloud-release`**（[SKILL.md](../..
 
 在 `2388411` 上做的本机试用包，包含「提交图按可见区最大泳道数自适应列宽，恢复稀疏段节点与线」。版本沿用 0.4.3 / build 403，未改号；**Developer ID 签名、未公证，仅本机使用，不可作为发布产物**。
 
-- 构建：`npm run build:mac`；`release/macos-arm64/Moo Fleet.app` 125,652,992 B，client `index-BNCJPiRY.js`，server `index.cjs` SHA-256 `e5b4d80d0298d430a9a9737cedde272295ebad823ab5958050a7e46c087f6084`；本地 DMG `release/Moo-Fleet-0.4.3-macos-arm64.dmg` 46,917,489 B，SHA-256 `f4e7319ef105b0cc5c62fb7ad2dd62cf1a1cda31e460d9e1d109a7ab7eb7e89b`（旧已发布 DMG 已由脚本移入 `release/.published/` 保留）。
+- 构建：`npm run build:mac`；`release/macos-arm64/Moo Fleet.app` 125,652,992 B，client `index-BNCJPiRY.js`，server `index.cjs` SHA-256 `e5b4d80d0298d430a9a9737cedde272295ebad823ab5958050a7e46c087f6084`；本地 DMG `release/Moo-Fleet-0.4.3-macos-arm64.dmg` 46,917,489 B，SHA-256 `f4e7319ef105b0cc5c62fb7ad2dd62cf1a1cda31e460d9e1d109a7ab7eb7e89b`（旧 0.4.3 本地试用 DMG 已被脚本清理；已发布版仍在 `release/.published/Moo-Fleet-0.4.3-macos-arm64.dmg`，未动）。
 - 安装：`kill -TERM` 退出旧实例 17300/17301 → 同卷 `ditto` 到 staging → 两次 `mv` 原子替换 → 旧包进系统废纸篓（不建 `*.backup-*`）；`codesign --verify --deep --strict` 通过，无 `com.apple.quarantine`；安装后 client 与仓库 `dist/client` 一致、server 与 `dist-mac/server/index.cjs` 一致。
 - 启动：主进程 98479 / 后端 98490，监听 `127.0.0.1:20498`，`/api/health` 200；配置目录 5 个文件 sha256 与安装前一致；页面引用 `index-BNCJPiRY.js`。
 - 验证：`npm run typecheck`、改动文件 ESLint、全量单测 169 文件 / 1773 项、`npm run build` 全过；`verify-commit-graph.mjs` 30/30（先切仓库舰队再进仓库）；隔离 Chrome 用某私有仓 main 1146 条 / 拓扑序 336 泳道复现：修复前末段节点 r=0.6，修复后末段 18px 列宽、r=3.5、主干 2px；1024 / 1440 视口末段同样可见，滚动、边界切换无异常。
