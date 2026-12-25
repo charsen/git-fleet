@@ -5,6 +5,16 @@ Cloud 发布与本仓身份见 [UPDATE-CHECK.md 的 Cloud 发布](UPDATE-CHECK.m
 cloud 后台上传/发布可用技能 **`moo-cloud-release`**（[SKILL.md](../../../.agents/skills/moo-cloud-release/SKILL.md)，位于 `~/.agents/skills/moo-cloud-release/`）：含只读选择器核验脚本 `scripts/verify-selectors.mjs` 与端到端发版脚本 `scripts/cloud-release.mjs`（登录→建版本→逐件上传 FilePond→保存草稿→发布→逐平台核对），2026-11-13 以 Moo Fleet 0.3.0 实测通过。
 
 
+### 0.4.3 本地试用复装（2026-12-25 09:58，657a20a 推送后装最新 main）
+
+在已推送到 origin 与 github 的 `657a20a`（代码与 2388411 相同，之后只有文档）上重新 `npm run build:mac` 并复装。版本仍为 0.4.3 / build 403。
+
+- 构建：app 125,652,992 B，client `index-BNCJPiRY.js`，server `e5b4d80d0298d430a9a9737cedde272295ebad823ab5958050a7e46c087f6084`，DMG 46,917,806 B，SHA-256 `c0833e2cb150e9b42802447dad80457bc24b993f956f39bcf2a355bab059b1f3`。
+- 安装：`kill -TERM` 旧实例 98479/98490 → 同卷 `ditto` staging → 两次 `mv` 原子替换 → 旧包进废纸篓 → `codesign --verify --deep --strict` 通过、无 quarantine；配置 5 个文件 sha256 一致。
+- 启动：主进程 66182 / 后端 66230，监听 `127.0.0.1:21697`，`/api/health` 200；页面引用 `index-BNCJPiRY.js`，安装后 client/server 与仓库构建产物一致。
+- 验证：本机安装链路的上述检查；无额外代码改动（完整单测 / UI 验证见 2026-12-24 记录）。
+
+
 ### 0.4.3 本地试用构建（2026-12-24 10:53，提交图稀疏区段列宽自适应修复）
 
 在 `2388411` 上做的本机试用包，包含「提交图按可见区最大泳道数自适应列宽，恢复稀疏段节点与线」。版本沿用 0.4.3 / build 403，未改号；**Developer ID 签名、未公证，仅本机使用，不可作为发布产物**。
